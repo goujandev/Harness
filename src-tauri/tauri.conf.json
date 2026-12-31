@@ -9,7 +9,7 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": ["https://github.com/goujandev/Harness/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/goujandev/alloy/releases/latest/download/latest.json"],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFOUUyM0RGNzhFRERDRUMKUldUczNPMTQzeU9ldm84WjFSeWFpdEVwVkZ5aVg1S2NFdmdlWDNqbzNMTzRIcFh0UFcyUzkrMEcK",
       "requireSignedVersion": true,
       "allowDowngrades": false,

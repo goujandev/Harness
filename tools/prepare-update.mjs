@@ -25,7 +25,7 @@ if (signed.status !== 0) throw Error('Tauri signing failed. Check the local sign
 const signature = read(installer + '.sig');
 const comment = Buffer.from(signature, 'base64').toString('utf8').split(/\r?\n/).find(line => line.startsWith('trusted comment:'));
 if (!comment?.split('\t').includes('version:' + version) || digest() !== hash) throw Error('Signed version or installer integrity check failed.');
-const url = `https://github.com/goujandev/Harness/releases/download/v${version}/${name}`;
+const url = `https://github.com/goujandev/alloy/releases/download/v${version}/${name}`;
 const manifest = { version, platforms: { 'windows-x86_64': { url, signature } } };
 fs.writeFileSync(path.join(folder, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
 console.log(`Prepared Alloy ${version} installer, signature, checksum and latest.json.`);

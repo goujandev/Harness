@@ -7,7 +7,7 @@ A Windows desktop coding agent for your own projects. Use compatible APIs, ChatG
 ## Install on Windows x64
 
 1. Quit Harness or Alloy from its top-right menu or its tray menu before upgrading. The two versions use the same local data.
-2. Run [Alloy 0.3.2 Setup](https://github.com/goujandev/Harness/releases/download/v0.3.2/Alloy_0.3.2_x64-setup.exe) or [build it locally](#build). Setup installs for the current Windows user. The installer is unsigned, so Windows may show an unknown publisher warning.
+2. Run [Alloy 0.3.2 Setup](https://github.com/goujandev/alloy/releases/download/v0.3.2/Alloy_0.3.2_x64-setup.exe) or [build it locally](#build). Setup installs for the current Windows user. The installer is unsigned, so Windows may show an unknown publisher warning.
 3. Existing Harness chats and connections are available automatically. For a new installation open **Settings → Connections**. Save an API key in Windows Credential Manager or select a signed-in subscription client. Fetch models, tick the ones you want, or add an exact ID. See [connection setup and billing](docs/connections.md).
 4. Open a folder and pick a model in the composer. **Smart Auto** is the default. **Plan** keeps the agent read-only until you explicitly approve the plan or turn Plan off for your next message.
 

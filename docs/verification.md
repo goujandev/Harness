@@ -4,7 +4,7 @@ Verified on 31 December 2026 with disposable projects and test credentials. The 
 
 ## Windows installer
 
-[Alloy_0.3.1_x64-setup.exe](https://github.com/goujandev/Harness/releases/download/v0.3.1/Alloy_0.3.1_x64-setup.exe) · [SHA-256 file](https://github.com/goujandev/Harness/releases/download/v0.3.1/Alloy_0.3.1_x64-setup.exe.sha256)
+[Alloy_0.3.1_x64-setup.exe](https://github.com/goujandev/alloy/releases/download/v0.3.1/Alloy_0.3.1_x64-setup.exe) · [SHA-256 file](https://github.com/goujandev/alloy/releases/download/v0.3.1/Alloy_0.3.1_x64-setup.exe.sha256)
 
 The per-user installer is unsigned and weighs 94.57 MiB (99,162,398 bytes). Its SHA-256 digest is `934e2f9339689fd1029de1ebbe51671d3099bfc76670d9a06792276af5ded9c6`. Quit previous versions of Harness or Alloy before starting the new app. They share the original local database and credential names.
 

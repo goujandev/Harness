@@ -13,7 +13,7 @@ fn approved_package(version: &str, url: &str) -> bool {
     let stable = (0..3).all(|_| parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         && parts.next().is_none();
     stable && url == format!(
-        "https://github.com/goujandev/Harness/releases/download/v{version}/Alloy_{version}_x64-setup.exe"
+        "https://github.com/goujandev/alloy/releases/download/v{version}/Alloy_{version}_x64-setup.exe"
     )
 }
 
@@ -86,12 +86,12 @@ mod tests {
 
     #[test]
     fn accepts_only_the_expected_stable_windows_installer() {
-        let url = "https://github.com/goujandev/Harness/releases/download/v0.3.3/Alloy_0.3.3_x64-setup.exe";
+        let url = "https://github.com/goujandev/alloy/releases/download/v0.3.3/Alloy_0.3.3_x64-setup.exe";
         assert!(approved_package("0.3.3", url));
         assert!(!approved_package("0.3.4", url));
         assert!(!approved_package("0.3.3", &url.replace("https:", "http:")));
         assert!(!approved_package("0.3.3", &url.replace("github.com", "github.com.invalid")));
-        assert!(!approved_package("0.3.3", &url.replace("Harness", "Other")));
+        assert!(!approved_package("0.3.3", &url.replace("goujandev/alloy", "goujandev/Other")));
         assert!(!approved_package("0.3.3", &url.replace("x64", "arm64")));
         assert!(!approved_package("0.3.3-beta", &url.replace("0.3.3", "0.3.3-beta")));
     }
