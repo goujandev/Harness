@@ -52,6 +52,10 @@ impl Drop for Session<'_> {
 pub struct Dictation(Mutex<Option<Take>>);
 
 impl Dictation {
+    pub fn active(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
     pub fn cancel(&self) {
         if let Some(take) = self.0.lock().unwrap().as_ref() {
             take.action.store(CANCEL, Ordering::Release);

@@ -24,6 +24,56 @@ try {
     });
     return page;
   }
+  // Exercise the updater without contacting GitHub or launching a real installer.
+  {
+    const updates = await desktop(1240, 820);
+    await updates.goto('http://localhost:59441/');
+    const action = updates.locator('.rail .update');
+    const notice = text => updates.locator('.toast').getByText(text).waitFor();
+    const press = name => updates.getByRole('button', { name, exact: true }).click();
+    const installs = () => updates.evaluate(() => fixture.calls.filter(c => c.cmd === 'install_update').length);
+    await action.waitFor();
+    assert.equal(await action.getAttribute('aria-label'), 'Check for Updates');
+    assert.equal(await action.evaluate(el => el.nextElementSibling.getAttribute('aria-label')), 'Settings');
+    assert.equal(await updates.evaluate(() => fixture.calls.filter(c => c.cmd === 'prepare_update').length), 1);
+    await action.click();
+    await notice(/is up to date/);
+    await updates.evaluate(() => { fixture.updateError = 'Could not verify update.'; });
+    await action.click();
+    await notice('Could not verify update.');
+    assert.equal(await installs(), 0);
+    await updates.evaluate(() => { fixture.updateError = null; fixture.nextVersion = '0.3.3'; fixture.holdUpdate = true; });
+    await action.click();
+    await updates.getByRole('button', { name: /Downloading update.*42%/ }).waitFor();
+    await action.click();
+    assert.equal(await updates.evaluate(() => fixture.calls.filter(c => c.cmd === 'prepare_update').length), 4);
+    await updates.evaluate(() => fixture.finishUpdate());
+    await updates.getByRole('button', { name: 'Update & Restart · Alloy 0.3.3' }).waitFor();
+    await action.click();
+    await press('Cancel');
+    assert.equal(await installs(), 0);
+    await updates.evaluate(() => fixture.approval(16));
+    await action.click();
+    await notice(/Finish active tasks/);
+    assert.equal(await installs(), 0);
+    await updates.evaluate(() => fixture.done(16));
+    await updates.getByLabel('Message', { exact: true }).fill('Preserve this unsent draft');
+    await action.click();
+    await updates.evaluate(() => { fixture.failSave = true; });
+    await press('Update & Restart');
+    await notice('Unable to save drafts.');
+    assert.equal(await installs(), 0);
+    await updates.evaluate(() => { fixture.failSave = false; });
+    await action.click();
+    await press('Update & Restart');
+    await notice('Test installer launch blocked.');
+    assert.equal(await installs(), 1);
+    assert.ok(await updates.evaluate(() => Object.values(fixture.db.desktop.drafts).some(d => d.text === 'Preserve this unsent draft')));
+    assert.equal(await updates.evaluate(() => fixture.calls.find(c => c.cmd === 'install_update').args.version), '0.3.3');
+    assert.equal(await action.getAttribute('aria-label'), 'Update & Restart · Alloy 0.3.3');
+    await updates.close();
+    console.log('PASS Update placement, startup check, manual check, errors, progress, duplicate prevention, cancellation, busy guard, draft saving and retry.');
+  }
   const page = await desktop(1240, 820);
   const button = name => page.getByRole('button', { name, exact: true });
   const click = async name => button(name).first().click();

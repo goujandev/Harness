@@ -1,0 +1,31 @@
+// Prepare a version-bound Tauri update for GitHub Releases after setup verification.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..');
+const read = file => fs.readFileSync(file, 'utf8').trim();
+const version = read(path.join(root, 'Cargo.toml')).match(/^version\s*=\s*"(\d+\.\d+\.\d+)"/m)?.[1];
+if (!version) throw Error('Expected a stable workspace version.');
+const target = path.resolve(root, process.argv[2] || 'target');
+const folder = path.join(target, 'release', 'bundle', 'nsis');
+const name = `Alloy_${version}_x64-setup.exe`;
+const installer = path.join(folder, name);
+const digest = () => createHash('sha256').update(fs.readFileSync(installer)).digest('hex');
+const hash = digest();
+if (read(installer + '.sha256') !== hash + '  ' + name) throw Error('Run the installer verification first.');
+const config = JSON.parse(read(path.join(root, 'src-tauri', 'tauri.conf.json'))).plugins.updater;
+const identity = path.join(os.homedir(), '.tauri', 'alloy', 'updater.key');
+if (!config.requireSignedVersion || config.allowDowngrades || read(identity + '.pub') !== config.pubkey) throw Error('Signing identity does not match the application configuration.');
+const cli = path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
+const signed = spawnSync(process.execPath, [cli, 'signer', 'sign', '--private-key-path', identity, '--app-version', version, installer], { cwd: root, stdio: 'ignore', windowsHide: true, timeout: 60000 });
+if (signed.status !== 0) throw Error('Tauri signing failed. Check the local signing identity.');
+const signature = read(installer + '.sig');
+const comment = Buffer.from(signature, 'base64').toString('utf8').split(/\r?\n/).find(line => line.startsWith('trusted comment:'));
+if (!comment?.split('\t').includes('version:' + version) || digest() !== hash) throw Error('Signed version or installer integrity check failed.');
+const url = `https://github.com/goujandev/Harness/releases/download/v${version}/${name}`;
+const manifest = { version, platforms: { 'windows-x86_64': { url, signature } } };
+fs.writeFileSync(path.join(folder, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
+console.log(`Prepared Alloy ${version} installer, signature, checksum and latest.json.`);

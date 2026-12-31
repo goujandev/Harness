@@ -104,6 +104,14 @@ export function fixture() {
       switch (cmd) {
         case 'boot': channel = args.events; return structuredClone(db);
         case 'show': return null;
+        case 'prepare_update': {
+          if (window.fixture.updateError) throw window.fixture.updateError;
+          if (!window.fixture.nextVersion) return null;
+          args.progress.onmessage(42);
+          if (window.fixture.holdUpdate) await new Promise(resolve => window.fixture.finishUpdate = resolve);
+          return window.fixture.nextVersion;
+        }
+        case 'install_update': throw 'Test installer launch blocked.';
         case 'pick_folder': return defaultFolder;
         case 'chat': {
           if (window.fixture.failChat === args.id) throw 'The test database is busy.';
@@ -116,7 +124,9 @@ export function fixture() {
         case 'refresh_limits': return allowance;
         case 'agents_get': return null;
         case 'save_settings': db.settings = structuredClone(args.settings); save(); return { ...db.keys };
-        case 'save_desktop': db.desktop = args.desktop; save(); return null;
+        case 'save_desktop':
+          if (window.fixture.failSave) throw 'Unable to save drafts.';
+          db.desktop = args.desktop; save(); return null;
         case 'set_mode': return modes[args.chat] = args.mode;
         case 'set_model': update(args.chat, { model: args.model, effort: args.effort }); return null;
         case 'answer': window.fixture.done(args.chat); return null;

@@ -77,6 +77,10 @@ pub struct Media {
 }
 
 impl Media {
+    pub fn active(&self) -> bool {
+        !self.work.lock().unwrap().is_empty()
+    }
+
     pub fn new(data: &Path, resources: PathBuf) -> Self {
         Self {
             refs: data.join("recordings"),

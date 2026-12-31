@@ -25,6 +25,13 @@ class App {
   ready = $state(false);
   fatal = $state('');
   version = $state('');
+  updatePhase = $state<'idle' | 'checking' | 'downloading' | 'ready' | 'installing'>('idle');
+  updateVersion = $state('');
+  updateProgress = $state(-1);
+  updateLabel = $derived(this.updatePhase === 'checking' ? 'Checking for updates…'
+    : this.updatePhase === 'downloading' ? 'Downloading update' + (this.updateProgress >= 0 ? ' · ' + this.updateProgress + '%' : '…')
+    : this.updatePhase === 'ready' ? 'Update & Restart · Alloy ' + this.updateVersion
+    : this.updatePhase === 'installing' ? 'Installing update…' : 'Check for Updates');
   glass = $state(false);
   settings = $state.raw<Settings>(null!);
   keys = $state.raw<Record<string, boolean>>({});
@@ -138,6 +145,7 @@ class App {
       const folder = p?.folder && this.folders.includes(p.folder) ? p.folder : this.folders[0] ?? null;
       await this.selectProject(folder);
       this.ready = true;
+      void this.checkUpdate(true);
     } catch (e) { this.fatal = String(e); }
     addEventListener('online', () => (this.online = true));
     addEventListener('offline', () => (this.online = false));
@@ -175,6 +183,52 @@ class App {
       if (scale === this.zoom) { this.zoom = previous; this.say('Could not change window zoom.', true); }
     }
   }
+  async checkUpdate(automatic = false) {
+    if (this.updatePhase !== 'idle') {
+      if (!automatic) this.say(this.updateLabel);
+      return;
+    }
+    this.updatePhase = 'checking';
+    this.updateProgress = -1;
+    const progress = new Channel<number>();
+    progress.onmessage = percent => {
+      if (this.updatePhase !== 'checking' && this.updatePhase !== 'downloading') return;
+      this.updatePhase = 'downloading';
+      this.updateProgress = percent;
+    };
+    try {
+      const version = await invoke<string | null>('prepare_update', { progress });
+      if (!version) {
+        this.updatePhase = 'idle';
+        if (!automatic) this.say('Alloy ' + this.version + ' is up to date.');
+        return;
+      }
+      this.updateVersion = version;
+      this.updatePhase = 'ready';
+      this.say('Alloy ' + version + ' is ready. Select Update & Restart above Settings.');
+    } catch (error) {
+      this.updatePhase = 'idle';
+      if (!automatic) this.say(String(error), true);
+    }
+  }
+  async updateAction() {
+    if (this.updatePhase !== 'ready') return this.checkUpdate();
+    if (this.dialog || this.#frozen) return;
+    const busy = () => this.sending || this.chats.some(c => c.running || c.waiting) || this.activeProcs.length > 0;
+    if (busy()) { this.say('Finish active tasks and background processes before restarting Alloy.'); return; }
+    const confirmed = await this.confirm('Update Alloy to ' + this.updateVersion + '?',
+      'Alloy will save your drafts, install the verified update and restart. Your chats, settings and connections will stay in place.', 'Update & Restart');
+    if (!confirmed) return;
+    if (busy()) { this.say('Wait for active work to finish before restarting Alloy.'); return; }
+    this.updatePhase = 'installing';
+    try {
+      await this.flush(true);
+      await invoke('install_update', { version: this.updateVersion });
+    } catch (error) {
+      this.updatePhase = 'ready';
+      this.say(String(error), true);
+    }
+  }
   async closeWindow() { await this.flush(); await this.do('close_window'); }
   async quit() { await this.flush(); await this.do('quit_app'); }
 
@@ -185,9 +239,12 @@ class App {
     clearTimeout(this.#persist);
     this.#persist = window.setTimeout(() => void this.flush(), 350);
   }
-  async flush() {
+  async flush(required = false) {
     clearTimeout(this.#persist);
-    if (!this.ready || this.#frozen) return;
+    if (!this.ready || this.#frozen) {
+      if (required) throw new Error('Wait for the workspace to finish loading before updating.');
+      return;
+    }
     this.#drafts.set(draftKey(this.folder, this.chatId), this.draft);
     const desktop: Desktop = {
       zoom: this.zoom, split: this.split,
@@ -196,8 +253,9 @@ class App {
       drafts: Object.fromEntries([...this.#drafts].filter(([, d]) => hasContent(d) || d.plan)),
     };
     const snapshot = $state.snapshot(desktop);
-    this.#disk = this.#disk.then(async () => { await this.do('save_desktop', { desktop: snapshot }); });
-    await Promise.all([this.#disk, this.#saveQueue]);
+    const write = this.#disk.then(() => invoke<void>('save_desktop', { desktop: snapshot }));
+    this.#disk = write.catch(error => { if (!required) this.say(String(error), true); });
+    await Promise.all([required ? write : this.#disk, this.#saveQueue]);
   }
   async importBackup() {
     if (!await this.confirm('Replace everything with a backup?', 'This replaces all current chats, drafts and settings. API keys stay as they are.', 'Choose backup', true)) return;

@@ -7,9 +7,21 @@ A Windows desktop coding agent for your own projects. Use compatible APIs, ChatG
 ## Install on Windows x64
 
 1. Quit Harness or Alloy from its top-right menu or its tray menu before upgrading. The two versions use the same local data.
-2. Run [Alloy 0.3.1 Setup](https://github.com/goujandev/Harness/releases/download/v0.3.1/Alloy_0.3.1_x64-setup.exe) or [build it locally](#build). Setup installs for the current Windows user. The installer is unsigned, so Windows may show an unknown publisher warning.
+2. Run [Alloy 0.3.2 Setup](https://github.com/goujandev/Harness/releases/download/v0.3.2/Alloy_0.3.2_x64-setup.exe) or [build it locally](#build). Setup installs for the current Windows user. The installer is unsigned, so Windows may show an unknown publisher warning.
 3. Existing Harness chats and connections are available automatically. For a new installation open **Settings → Connections**. Save an API key in Windows Credential Manager or select a signed-in subscription client. Fetch models, tick the ones you want, or add an exact ID. See [connection setup and billing](docs/connections.md).
 4. Open a folder and pick a model in the composer. **Smart Auto** is the default. **Plan** keeps the agent read-only until you explicitly approve the plan or turn Plan off for your next message.
+
+## Updating Alloy
+
+Alloy 0.3.2 and later check GitHub Releases automatically at startup. Select **Check for Updates** directly above Settings in the left sidebar to check manually. A progress bar appears while an update downloads in the background.
+
+When the button lights up, select **Update & Restart**. Alloy verifies the installer signature and version, saves your drafts and asks before restarting. Finish active tasks, background processes and recordings first. Your chats, settings and connections stay in place.
+
+If you are using 0.3.1 or earlier, install the first updater-enabled release manually once.
+
+### Publishing signed updates
+
+After building and verifying the installer with `npm run test:setup`, run `node tools/prepare-update.mjs` using the original Alloy signing identity. Publish the installer, its `.sha256` and `.sig` files and `latest.json` together in the latest stable GitHub Release, tagged `v` followed by the workspace version. Keep the private signing identity outside the repository and backed up securely. The updater signature is separate from Windows Authenticode signing.
 
 ## Using the workspace
 

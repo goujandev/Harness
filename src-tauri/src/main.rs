@@ -2,6 +2,7 @@
 //! A thin bridge: every command forwards to the engine in harness-core.
 mod dictation;
 mod media;
+mod updates;
 type Library<'a> = tauri::State<'a, std::sync::Arc<media::Media>>;
 use harness_core::{agent::{self, Engine}, files, git, images, mcp, model::*, paths::Sandbox, store::Store};
 #[cfg(not(feature = "desktop-tests"))]
@@ -397,6 +398,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .register_asynchronous_uri_scheme_protocol("media", |ctx, req, out| {
             let media = ctx.app_handle().state::<Arc<media::Media>>().inner().clone();
             tauri::async_runtime::spawn_blocking(move || out.respond(media.stream(req)));
@@ -439,6 +442,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![boot, show, close_window, quit_app, set_key, save_settings, save_desktop, discover, manual_model, usage, refresh_limits,
+            updates::prepare_update, updates::install_update,
             media::analyze_video, media::cancel_video, media::compatible_video, media::reveal_video, media::project_image, media::reveal_image, media::save_image, media::reveal_saved_image,
             dictation::dictate, dictation::end_dictation, pick_folder, open_folder, forget_folder, chat, send, stop, answer, retry, resend, branch, rename, delete_chat,
             search_chats, undo, set_mode, set_model, item, add_image, add_paths, pick_files, add_project_file, find_files, git_status, git_diff, git_commit, suggest_commit, procs, proc_output,

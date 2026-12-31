@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { Archive, ArchiveRestore, ArrowLeft, Check, ChevronDown, Ellipsis, Folder, FolderPlus, Folders, MessageSquareText, Pencil, Pin, PinOff, Plus, Settings, SquarePen, Trash2, X } from '@lucide/svelte';
+  import { Download, RefreshCw, RotateCw } from '@lucide/svelte';
   import mark from '../../src-tauri/icons/128x128.png';
   import { app, base, STRAPS, statusLabel, type Status } from '../lib/app.svelte';
   import type { Chat } from '../lib/types';
@@ -103,6 +104,19 @@
     <span hidden id="conversation-status">{statusLabel[current]}</span>
     <span hidden id="project-status">{statusLabel[others]}</span>
     <span class="grow"></span>
+    <button class="tool update" class:ready={app.updatePhase === 'ready'}
+      class:spinning={app.updatePhase === 'checking' || app.updatePhase === 'installing'}
+      aria-label={app.updateLabel} title={app.updateLabel} disabled={app.updatePhase === 'installing'}
+      onclick={() => app.updateAction()}>
+      {#if app.updatePhase === 'ready'}
+        <RotateCw size={17} /><span class="dot" aria-hidden="true"></span>
+      {:else if app.updatePhase === 'downloading'}
+        <Download size={17} />
+        {#if app.updateProgress >= 0}<span class="update-progress" style:width={app.updateProgress + '%'}></span>{/if}
+      {:else}
+        <RefreshCw size={17} />
+      {/if}
+    </button>
     <button class="tool" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => app.settingsPage()}><Settings size={17} /></button>
     <button class="tool profile" aria-label="Local profile" title={profile} onclick={() => app.settingsPage('profile')}><Avatar /></button>
   </div>
@@ -198,6 +212,11 @@
   .tool:hover { background: var(--hover); color: var(--text); }
   .tool[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
   .tool .dot { position: absolute; top: 5px; right: 5px; box-shadow: 0 0 0 1px #171d25; }
+  .update.ready { color: var(--accent); background: var(--accent-soft); }
+  .update.ready:hover { background: color-mix(in srgb, var(--accent) 23%, transparent); }
+  .update.ready .dot { background: var(--accent); }
+  .update-progress { position: absolute; bottom: 1px; left: 0; height: 2px; border-radius: 2px; background: var(--accent); transition: width 150ms ease; }
+  @media (prefers-reduced-motion: no-preference) { .update.spinning :global(svg) { animation: spin 1.2s linear infinite; } }
   .profile, .profile:hover { border-radius: 50%; }
   .profile:hover { box-shadow: 0 0 0 1px var(--accent); }
   .dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

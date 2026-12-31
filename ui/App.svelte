@@ -38,6 +38,7 @@
     return () => { for (const handle of [off, close, quit]) void handle.then(f => f()); };
   });
   function key(e: KeyboardEvent) {
+    if (app.updatePhase === 'installing') { e.preventDefault(); return; }
     if (e.isComposing || e.defaultPrevented) return;
     const c = e.ctrlKey && !e.altKey && !e.shiftKey, k = e.key.toLowerCase();
     if (e.ctrlKey && !e.altKey && ['+', '=', '-', '_', '0'].includes(k)) {
@@ -94,7 +95,7 @@
     <button class="btn primary" onclick={() => location.reload()}>Try again</button>
   </div>
 {:else if app.ready}
-  <div class="workspace" inert={!!app.overlay || !!app.dialog}>
+  <div class="workspace" inert={!!app.overlay || !!app.dialog || app.updatePhase === 'installing'}>
     <TitleBar />
     <div class="shell" class:viewing={app.viewing} class:drawer={app.drawer}>
       {#if app.drawer}<button class="dismiss" aria-label="Dismiss sidebar" onclick={() => { app.drawer = false; app.focus(); }}></button>{/if}
@@ -130,7 +131,9 @@
       </div>
     </div>
   {/if}
-  {#if drop}<div class="veil drop"><p>Drop images, videos, text files or a folder</p></div>{/if}
+  {#if app.updatePhase === 'installing'}
+    <div class="veil drop" role="status"><p>Installing Alloy {app.updateVersion}…</p></div>
+  {:else if drop}<div class="veil drop"><p>Drop images, videos, text files or a folder</p></div>{/if}
 {/if}
 <div class="toast" aria-live="polite">
   {#if app.toast}<div class={['sheet-glass', { error: app.toast.bad }]}>{app.toast.text}</div>{/if}
