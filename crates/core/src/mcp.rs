@@ -114,14 +114,14 @@ impl Mcp {
         let _ = tokio::time::timeout(Duration::from_secs(4), futures_util::future::join_all(all.iter().map(|c| c.ended.cancelled()))).await;
     }
 
-    /// Tools of the servers enabled for this folder, always in the same order. Starts servers that are not running.
-    pub async fn tools(&self, servers: &[Server], folder: &str, cancel: &CancellationToken) -> Vec<Tool> {
+    /// Smart Auto may use already-started servers, but must never launch a package runner on its own.
+    pub async fn tools(&self, servers: &[Server], folder: &str, cancel: &CancellationToken, autostart: bool) -> Vec<Tool> {
         let mut on: Vec<&Server> = servers.iter().filter(|s| s.applies(folder)).collect();
         on.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
         for s in &on {
             // A crash gets a fresh start with each task. A server that never worked waits for the user.
             let go = lock(&self.conns).get(&s.id).is_none_or(|c| matches!(*c.state.borrow(), St::Crashed(_)));
-            if go { self.start(s); }
+            if go && autostart { self.start(s); }
         }
         let conns: Vec<Arc<Conn>> = on.iter().filter_map(|s| lock(&self.conns).get(&s.id).cloned()).collect();
         let ready = futures_util::future::join_all(conns.iter().map(|c| { let mut rx = c.state.subscribe(); async move { let _ = rx.wait_for(|s| *s != St::Starting).await; } }));
@@ -149,7 +149,15 @@ impl Mcp {
         let r = match r {
             Ok(r) => r,
             Err(ServiceError::McpError(e)) => return Err(format!("{} refused the call: {}", t.server_name, e.message)),
-            Err(ServiceError::TransportClosed | ServiceError::TransportSend(_)) => return Err(format!("The {} server stopped during this call. It may or may not have finished the work. The user can restart it in Settings.", t.server_name)),
+            Err(error @ (ServiceError::TransportClosed | ServiceError::TransportSend(_))) => {
+                // A failed call can return before the background waiter notices
+                // the disconnect. Never hand a closed peer to the next tool.
+                if matches!(error, ServiceError::TransportClosed) && lock(&c.peer).take().is_some() {
+                    c.state.send_replace(St::Crashed("It stopped unexpectedly.".into()));
+                    (self.changed)();
+                }
+                return Err(format!("The {} server stopped during this call. It may or may not have finished the work. The user can restart it in Settings.", t.server_name));
+            }
             Err(e) => return Err(format!("The call to {} failed: {e}", t.server_name)),
         };
         let (mut text, mut images) = (vec![], vec![]);
@@ -159,7 +167,7 @@ impl Mcp {
                 ContentBlock::Image(i) => { use base64::Engine as _; match base64::engine::general_purpose::STANDARD.decode(&i.data) { Ok(b) if images.len() < 4 => images.push(b), Ok(_) => text.push("(another image was left out)".into()), Err(_) => text.push("(an unreadable image)".into()) } }
                 ContentBlock::Resource(x) => { let v = serde_json::to_value(x).unwrap_or_default(); text.push(v["resource"]["text"].as_str().map_or_else(|| "(a binary resource)".into(), String::from)); }
                 ContentBlock::ResourceLink(x) => text.push(format!("Resource: {}", x.uri)),
-                _ => text.push("(content of a kind Harness cannot show)".into()),
+                _ => text.push("(content of a kind Alloy cannot show)".into()),
             }
         }
         if text.is_empty() && let Some(v) = &r.structured_content { text.push(serde_json::to_string_pretty(v).unwrap_or_default()); }
@@ -195,7 +203,7 @@ pub fn defs(tools: &[Tool]) -> Vec<Value> {
 async fn connect(s: &Server, vals: &HashMap<String, String>, c: &Arc<Conn>) -> Result<RunningService<RoleClient, ClientConfig>, String> {
     let mut me = ClientConfig::default();
     me.capabilities = ClientCapabilities::default();
-    me.client_info = Implementation::new("harness", env!("CARGO_PKG_VERSION"));
+    me.client_info = Implementation::new("alloy", env!("CARGO_PKG_VERSION"));
     let me = me.with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
     // ${NAME} in arguments and URLs is filled from the saved values, so secrets need not be written there.
     let fill = |t: &str| vals.iter().fold(t.to_string(), |t, (k, v)| t.replace(&format!("${{{k}}}"), v));
@@ -240,8 +248,10 @@ async fn connect(s: &Server, vals: &HashMap<String, String>, c: &Arc<Conn>) -> R
 }
 fn brief(s: &str) -> String { s.lines().next().unwrap_or("").chars().take(220).collect() }
 
+pub type ImportedServer = (Server, BTreeMap<String, String>);
+
 /// Read the usual `mcpServers` JSON. Returns servers with their secret values, which the caller stores.
-pub fn parse(text: &str) -> Result<Vec<(Server, BTreeMap<String, String>)>, String> {
+pub fn parse(text: &str) -> Result<Vec<ImportedServer>, String> {
     let v: Value = serde_json::from_str(text.trim()).or_else(|_| serde_json::from_str(&format!("{{{}}}", text.trim().trim_end_matches(',')))).map_err(|e| format!("That is not valid JSON: {e}"))?;
     let m = [&v["mcpServers"], &v["servers"], &v].into_iter().find_map(|x| x.as_object()).filter(|m| !m.is_empty() && m.values().all(|x| x["command"].is_string() || x["url"].is_string() || x["serverUrl"].is_string())).ok_or("No servers found. Paste JSON with an mcpServers section.")?;
     m.iter().map(|(name, x)| {

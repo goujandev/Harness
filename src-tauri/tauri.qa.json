@@ -1,0 +1,12 @@
+{
+  "identifier": "com.harness.desktop.suite",
+  "productName": "Alloy Desktop Test",
+  "app": {
+    "windows": [{
+      "label": "main", "title": "Alloy Desktop Test", "width": 1240, "height": 820,
+      "minWidth": 720, "minHeight": 480, "visible": false, "decorations": false,
+      "x": -16000, "y": -16000, "focus": false, "skipTaskbar": true,
+      "shadow": true, "transparent": true, "backgroundColor": "#00000000", "theme": "Dark"
+    }]
+  }
+}

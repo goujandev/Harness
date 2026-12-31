@@ -1,11 +1,23 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Harness",
+  "productName": "Alloy",
   "identifier": "com.harness.desktop",
   "build": { "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build", "devUrl": "http://localhost:5173", "frontendDist": "../dist" },
   "app": {
-    "windows": [{ "label": "main", "title": "Harness", "width": 1240, "height": 820, "minWidth": 720, "minHeight": 480, "visible": false, "decorations": false, "shadow": true, "backgroundColor": "#1e1b19", "theme": "Dark" }],
-    "security": { "csp": "default-src 'self'; img-src 'self' blob: data: http://img.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'", "dangerousDisableAssetCspModification": ["style-src"] }
+    "windows": [{ "label": "main", "title": "Alloy", "width": 1240, "height": 820, "minWidth": 720, "minHeight": 480, "visible": false, "decorations": false, "shadow": true, "transparent": true, "backgroundColor": "#00000000", "theme": "Dark" }],
+    "security": { "csp": "default-src 'self'; img-src 'self' blob: data: http://img.localhost; media-src 'self' blob: http://media.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'", "dangerousDisableAssetCspModification": ["style-src"] }
   },
-  "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"], "windows": { "nsis": { "installMode": "currentUser" } } }
+  "bundle": {
+    "active": true, "targets": ["nsis"],
+    "publisher": "Alloy",
+    "resources": ["resources/dictation/*", "resources/media/*", "resources/THIRD-PARTY-NOTICES.txt"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    }
+  }
 }

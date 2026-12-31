@@ -11,11 +11,41 @@ fn state(t: &T) -> (&'static str, String, Option<u32>) { let i = t.e.mcp.info().
 fn alive(pid: u32) -> bool { String::from_utf8_lossy(&std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap().stdout).contains("node.exe") }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn smart_auto_never_launches_a_stopped_server_for_discovery() {
+    let mut t = T::new(vec![text("ok")], |_| {}).await;
+    t.e.set_mode(t.chat, ApprovalMode::Ask);
+    t.e.save_server(server("ok")).unwrap();
+    t.e.mcp.stop_all().await;
+    t.e.set_mode(t.chat, ApprovalMode::Smart);
+    t.send("go");
+    assert_eq!(t.done().await, "done");
+    assert!(t.e.mcp.info().is_empty());
+    assert!(!t.requests()[0]["tools"].to_string().contains("mcp__"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smart_auto_does_not_trust_saved_mcp_rules() {
+    let mut t = T::new(vec![call("mcp__fake__echo",json!({"say":"hi"})), text("ok")], |_| {}).await;
+    t.e.set_mode(t.chat, ApprovalMode::Ask);
+    t.e.save_server(server("ok")).unwrap();
+    t.e.store.allow("", "mcp", "fake: echo").unwrap();
+    t.e.set_mode(t.chat, ApprovalMode::Smart);
+    t.send("go");
+    let ask = t.ask().await;
+    assert!(ask.kind == "mcp" && ask.always.is_none());
+    t.e.answer(t.chat, ask.id, Decision::Deny { reason: String::new() });
+    assert_eq!(t.done().await, "done");
+    assert!(!t.tools()[0].0);
+    t.e.mcp.stop_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn approval_results_images_and_long_text() {
     let mut t = T::new(vec![
         call("mcp__fake__echo", json!({"say": "hi"})), call("mcp__fake__echo", json!({"say": "again"})), call("mcp__fake__image", json!({})), call("mcp__fake__big", json!({})),
         call("read_result", json!({"id": 1, "offset": 24000})), call("mcp__fake__fail", json!({})), text("Done"),
     ], |_| {}).await;
+    t.e.set_mode(t.chat, ApprovalMode::Ask);
     t.e.save_server(server("ok")).unwrap();
     t.send("go");
     let a = t.ask().await;
@@ -41,6 +71,7 @@ async fn approval_results_images_and_long_text() {
 #[tokio::test(flavor = "multi_thread")]
 async fn crash_mid_call_is_reported_and_next_task_restarts_it() {
     let mut t = T::new(vec![call("mcp__fake__crash", json!({})), call("mcp__fake__echo", json!({"say": "x"})), text("It crashed"), call("mcp__fake__echo", json!({"say": "back"})), text("Fine")], |_| {}).await;
+    t.e.set_mode(t.chat, ApprovalMode::Ask);
     t.e.save_server(server("ok")).unwrap();
     for tool in ["crash", "echo"] { t.e.store.allow("", "mcp", &format!("fake: {tool}")).unwrap(); }
     let start = Instant::now();
@@ -59,6 +90,7 @@ async fn crash_mid_call_is_reported_and_next_task_restarts_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn slow_calls_time_out_and_can_be_stopped() {
     let mut t = T::new(vec![call("mcp__fake__slow", json!({})), text("Slow")], |s| s.command_timeout = 1).await;
+    t.e.set_mode(t.chat, ApprovalMode::Ask);
     t.e.save_server(server("ok")).unwrap();
     t.e.store.allow("", "mcp", "fake: slow").unwrap();
     t.send("go");
@@ -74,6 +106,7 @@ async fn slow_calls_time_out_and_can_be_stopped() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_broken_server_does_not_block_work() {
     let mut t = T::new(vec![text("Hello")], |_| {}).await;
+    t.e.set_mode(t.chat, ApprovalMode::Ask);
     t.e.save_server(server("broken")).unwrap();
     t.send("go");
     assert_eq!(t.done().await, "done");
@@ -86,4 +119,16 @@ async fn a_broken_server_does_not_block_work() {
     t.send("go");
     t.done().await;
     assert!(!t.requests().last().unwrap()["tools"].to_string().contains("mcp__"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_calls_enabled_tools_without_storing_rules() {
+    let mut t = T::new(vec![call("mcp__fake__echo",json!({"say":"hello"})), text("done")], |_| {}).await;
+    t.e.set_mode(t.chat, ApprovalMode::Full);
+    t.e.save_server(server("ok")).unwrap();
+    t.send("go");
+    assert_eq!(t.done().await, "done");
+    assert_eq!(t.tools()[0], (true, "you said hello".into()));
+    assert!(t.e.store.allows().unwrap().is_empty());
+    t.e.stop_everything().await;
 }

@@ -1,0 +1,20 @@
+# Artwork and reference matching
+
+The desktop uses the supplied Owl window as the layout reference. At the reference window size of 1967 × 1182, the rail and list take up 24.85% of the width. The centred composer uses 63.6% of the remaining pane and sits about 16 px above the bottom. In the 1240 × 820 default window that gap is 10 px. The composer gains relative width at smaller sizes to keep the controls usable.
+
+The conversation follows [Bubbles, the left example](../design-references/conversation.png). The [usage examples](../design-references/usage.png) informed the two compact footer states. The model, numbers, prompts and conversation titles in the references are illustrations. The app only displays actual project and provider data.
+
+## Source and build
+
+- [Woman & Owl](../design-references/owl-reference.png) comes from the main pane of the supplied 2048 × 1267 screenshot. The compiler extracts the existing mint and silver ink. It excludes the frame, wallpaper and sidebar. Neighbouring rows fill the area behind the centre text. A small blend of neighbouring dots and [inferred artwork](../design-references/owl-fill.png) fills the area obscured by the lower controls. Those concealed pixels are an approximation.
+- [Lady Maria](../design-references/lady-maria.png) comes from the supplied 1638 × 2048 portrait. The compiler removes the black matte and preserves the bright edge of the sword, the hat, coat and pistol. A 4 × 4 ordered screen produces a dot pattern aligned to physical display pixels.
+- Run `npm run prepare:art` to rebuild [owl.dots](../ui/art/owl.dots) and [maria.dots](../ui/art/maria.dots) from the source files with [prepare-art.mjs](../tools/prepare-art.mjs). The build uses the checked-in results. The header stores width and height in little-endian 16-bit integers. Each byte following it holds six bits of coverage and two bits of highlight.
+- [The renderer](../ui/lib/artwork.ts) tints the prepared data on a transparent canvas at the current display scale. It preserves the original screen for the owl and samples the portrait before applying its dot pattern. The active-chat watermark, thumbnail and new-chat views share the same sources. Reference PNGs and the generator stay outside the installed app.
+
+## Inferred area
+
+The supplementary [owl-fill.png](../design-references/owl-fill.png) was made with the built-in ImageGen image editing tool in transparent mode, using [owl-reference.png](../design-references/owl-reference.png) as input. The original screenshot supplies the visible faces and nearly all visible artwork. Rebuilding the shipped assets requires no generation service.
+
+The exact editing prompt was
+
+> The attached Owl screenshot is an EDIT TARGET. Restore only the artwork in its right panel to a clean 4:3 landscape transparent illustration. Crop precisely to right panel rectangle x536..2013 y94..1218 of 2048x1267. Remove entire desktop wallpaper, window, chrome and sidebar and absolutely all letters. Remove the greeting text over her face and all bottom overlay controls, composer, icons, restore underlying hair / shadows and shoulder where concealed. Preserve original composition exactly: woman occupying the LEFT 60% of the crop, owl RIGHT 40%, top of hair cut off, woman looking directly ahead with bright streaks of straight hair framing dramatic dark shadowed face in negative space, two eyes just barely visible at 23 percent from the top, no face detail in shadows. White snowy owl head just below right top, intense forward gaze, primary white light on right rim. Face and bird same size, pose, crop, spacing as original. Both are close-ups and fill entire canvas to all four edges. Maintain exactly the original sparse electronic mint green and off-white, sharp, tiny uniform ordered halftone screen-print dot-matrix artwork with varied dot density. Highlights are denser dots. Make ALL dark pixels transparent, shadows are negative space. No new elements, no prose, no gradient background, no UI. This is a transparent asset for layering over a dark charcoal app surface.

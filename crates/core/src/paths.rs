@@ -31,6 +31,21 @@ impl Sandbox {
 
     /// Resolve a path that may not exist yet. Fails if its real location is outside the folder.
     pub fn resolve(&self, path: &str) -> Result<PathBuf, String> {
+        self.resolve_candidate(path, false)
+    }
+
+    /// Only for constructing a read prompt. Never use this as authorization.
+    pub(crate) fn read_candidate(&self, path: &str) -> Option<PathBuf> {
+        let path = path.trim();
+        if path.is_empty() || path.starts_with(['\\', '/']) || path.contains(['*', '?', '\0']) { return None; }
+        if let Some(Component::Prefix(p)) = Path::new(path).components().next()
+            && (!matches!(p.kind(), std::path::Prefix::Disk(_)) || !Path::new(path).is_absolute()) { return None; }
+        let real = self.resolve_candidate(path, true).ok()?;
+        if !matches!(real.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) { return None; }
+        Some(real)
+    }
+
+    fn resolve_candidate(&self, path: &str, for_prompt: bool) -> Result<PathBuf, String> {
         let outside = || format!("Blocked: {path} is outside the project folder.");
         let given = Path::new(path.trim());
         let mut full = plain(&self.root);
@@ -54,7 +69,7 @@ impl Sandbox {
             if !existing.pop() { return Err(outside()); }
         }
         let mut real = std::fs::canonicalize(&existing).map_err(|_| outside())?;
-        if !real.starts_with(&self.root) { return Err(outside()); }
+        if !for_prompt && !real.starts_with(&self.root) { return Err(outside()); }
         real.extend(rest.iter().rev());
         Ok(plain(&real))
     }

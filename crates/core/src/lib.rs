@@ -1,5 +1,7 @@
 pub mod agent;
 pub mod api;
+mod catalog;
+mod cli;
 pub mod exec;
 pub mod files;
 pub mod git;
@@ -9,6 +11,7 @@ pub mod model;
 pub mod paths;
 pub mod prompt;
 pub mod secrets;
+mod smart;
 pub mod store;
 pub mod thought;
 pub mod web;

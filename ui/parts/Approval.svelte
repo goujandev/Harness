@@ -1,36 +1,143 @@
 <script lang="ts">
+  import { Check, FilePenLine, FolderOpen, Globe, Plug, ShieldCheck, Terminal, X } from '@lucide/svelte';
+  import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Ask } from '../lib/types';
   import Diff from './Diff.svelte';
-  import Mark from './Mark.svelte';
+
   let { ask }: { ask: Ask } = $props();
-  let always = $state(false), why = $state(''), telling = $state(false);
-  function key(e: KeyboardEvent) {
-    if (!e.altKey || app.overlay || app.dialog) return;
-    if (e.key === 'a') { e.preventDefault(); yes(); } else if (e.key === 'r') { e.preventDefault(); telling = true; }
-  }
-  // Ignore clicks for a moment after appearing, so one meant for something else can't approve this.
+  const icons = { command: Terminal, read: FolderOpen, mcp: Plug, edit: FilePenLine, search: Globe, fetch: Globe };
+  const Icon = $derived(icons[ask.kind] ?? ShieldCheck);
+  let always = $state(false), session = $state(false);
+  let why = $state(''), telling = $state(false);
+  const folder = $derived(ask.kind === 'read' && (app.mode === 'smart' || app.mode === 'ai_review') ? ask.read_folder : null);
+  const remember = $derived(app.mode === 'ask' || app.mode === 'edits' ? ask.always : null);
+  // Keep the requested file visible when it differs from the folder being offered.
+  const warning = $derived(folder && !telling && ask.warn === 'Read only · ' + folder ? null : ask.warn);
+
+  // Avoid accepting a new prompt with a click or shortcut meant for the previous one.
   const born = performance.now();
-  const yes = () => performance.now() - born > 450 && app.answer(ask, always ? 'always' : 'allow');
-  const auto = (n: HTMLElement) => n.focus();
+  let ready = $state(false);
+  let approveButton = $state<HTMLButtonElement>();
+  onMount(() => {
+    const timer = setTimeout(() => { ready = true; }, 451);
+    return () => clearTimeout(timer);
+  });
+  function covered() {
+    if (app.panel || document.querySelector(':popover-open') || !approveButton) return true;
+    // The file picker and other floating UI can overlap a prompt without
+    // opening a modal. Never run a keyboard approval through another surface.
+    const r = approveButton.getBoundingClientRect();
+    return !approveButton.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }
+  function yes(e?: MouseEvent) {
+    if (performance.now() - born <= 450 || app.overlay || app.dialog || telling) return;
+    if (e?.detail === 0 && covered()) return;
+    app.answer(ask, folder && session ? 'session_read' : remember && always ? 'always' : 'allow');
+  }
+  function key(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.repeat || e.isComposing || !e.altKey || e.ctrlKey || e.metaKey || app.overlay || app.dialog || telling) return;
+    if ((e.key !== 'a' && e.key !== 'r') || covered()) return;
+    if (e.key === 'a') { e.preventDefault(); yes(); }
+    else if (e.key === 'r') { e.preventDefault(); telling = true; }
+  }
+  function cancel(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    telling = false;
+  }
+  function focus(node: HTMLInputElement) { node.focus({ preventScroll: true }); }
 </script>
+
 <svelte:window onkeydown={key} />
 <section class="ask" aria-label="Approval needed">
-  <div class="row top"><Mark size={18} /><strong class="grow clip">{ask.title}</strong>{#if ask.diff}<span class="num mono"><span class="good">+{ask.diff.added}</span> <span class="bad">−{ask.diff.removed}</span></span>{/if}</div>
-  {#if ask.diff}<div class="view"><Diff diff={ask.diff} max={300} /></div>{:else}<pre class="mono">{ask.detail}</pre>{/if}
-  {#if ask.warn}<p class="warn">{ask.warn}</p>{/if}
+  <header>
+    <Icon size={17} strokeWidth={1.8} />
+    <strong role="status">{ask.diff ? ask.diff.created ? 'Create file' : 'Edit file' : ask.title}</strong>
+  </header>
+  <div class="body">
+    {#if ask.diff}
+      <bdi class="path mono" dir="ltr">{ask.diff.path}</bdi>
+      <div class="view"><Diff diff={ask.diff} max={300} /></div>
+    {:else}
+      <pre class="mono" dir="ltr">{ask.detail}</pre>
+    {/if}
+    {#if warning}<p class={['warn', { read: ask.kind === 'read' }]} dir="ltr">{warning}</p>{/if}
+    {#if !telling}
+      {#if folder}
+        <label class="grant">
+          <input type="checkbox" bind:checked={session} onchange={(e) => e.currentTarget.labels?.[0]?.scrollIntoView({ block: 'nearest' })} />
+          <span>
+            Allow read access to this folder for this session
+            <bdi class="mono" dir="ltr">{folder}</bdi>
+            <small class="muted">Includes subfolders in this chat until you quit or change permission mode.</small>
+          </span>
+        </label>
+      {:else if remember}
+        <label class="remember">
+          <input type="checkbox" bind:checked={always} />
+          <span>{remember}</span>
+        </label>
+      {/if}
+    {/if}
+  </div>
   {#if telling}
-    <form class="row" onsubmit={(e) => { e.preventDefault(); app.answer(ask, 'deny', why); }}><input class="field" bind:value={why} use:auto placeholder="Say what to do instead (optional)" onkeydown={(e) => e.key === 'Escape' && (telling = false)} /><button class="btn">Reject</button></form>
+    <form onsubmit={(e) => { e.preventDefault(); app.answer(ask, 'deny', why); }}>
+      <input class="field grow" bind:value={why} {@attach focus} aria-label="Reason for rejecting (optional)" placeholder="Say what to do instead (optional)" onkeydown={cancel} />
+      <button class="quiet icon" type="button" aria-label="Cancel rejection" title="Cancel (Esc)" onclick={() => telling = false}><X size={15} /></button>
+      <button class="btn danger" type="submit">Reject</button>
+    </form>
   {:else}
-    <div class="row">
-      {#if ask.always}<label class="row grow muted"><input type="checkbox" bind:checked={always} /><span class="clip">{ask.always}</span></label>{:else}<span class="grow"></span>{/if}
-      <button class="btn" onclick={() => (telling = true)} title="Alt+R">Reject</button><button class="btn primary" onclick={yes} title="Alt+A">Approve</button>
-    </div>
+    <footer>
+      <button class="btn" onclick={() => telling = true} title="Reject (Alt+R)">Reject</button>
+      <button class="btn primary" bind:this={approveButton} disabled={!ready} onclick={yes} title="Approve (Alt+A)">
+        <Check size={15} />{folder ? session ? 'Allow for session' : 'Allow once' : 'Approve'}
+      </button>
+    </footer>
   {/if}
 </section>
+
 <style>
-  .ask { display: flex; flex-direction: column; gap: 10px; margin-bottom: var(--s2); padding: 0 12px 12px; border-radius: var(--r3); background: var(--raised); overflow: hidden; animation: up .26s var(--snap); }
-  .top { gap: 10px; height: 40px; margin: 0 -12px; padding: 0 14px; background: var(--accent); color: var(--ink); } .top .num, .top .num span { color: var(--ink); font-weight: 700; } strong { font: 700 16px var(--display); }
-  pre { max-height: 180px; margin: 0; padding: var(--s2) var(--s3); overflow: auto; border-radius: var(--r2); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; } .view { max-height: min(340px, 40vh); overflow: auto; border-radius: var(--r2); background: var(--bg); }
-  input[type='checkbox'] { accent-color: var(--accent); margin: 0; } @keyframes up { from { opacity: 0; transform: translateY(14px); } }
+  .ask {
+    display: flex; flex-direction: column; min-height: 0; max-height: min(460px, 46vh); margin-bottom: 10px;
+    background: color-mix(in srgb, var(--surface) 92%, var(--bg)); backdrop-filter: blur(26px);
+    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)); border-radius: 17px;
+    box-shadow: inset 0 1px 0 #ffffff09, 0 8px 26px #0002; overflow: hidden;
+    animation: reveal var(--slow) var(--ease); font-size: var(--t-ui);
+  }
+  header, footer, form { display: flex; flex: none; align-items: center; gap: 9px; padding: 11px 14px; }
+  header { color: var(--accent); background-image: linear-gradient(110deg, var(--accent-soft), transparent 76%); }
+  header :global(svg) { flex-shrink: 0; }
+  strong { font-size: var(--t-body); font-weight: 580; color: var(--text); overflow-wrap: anywhere; max-height: 3em; overflow-y: auto; }
+  .body { display: flex; flex-direction: column; gap: 9px; padding: 10px 14px 0; margin-bottom: 2px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .body > * { flex: none; margin: 0; }
+  pre, .view { border-radius: 10px; background: #070a0e61; border: 1px solid var(--line); }
+  pre, .path, .grant bdi, .warn { overflow-wrap: anywhere; user-select: text; }
+  pre { padding: 9px 11px; white-space: pre-wrap; tab-size: 4; }
+  .view { overflow: hidden; }
+  .warn { font-size: var(--t-ui); }
+  .read { color: var(--muted); }
+  label { display: flex; align-items: flex-start; gap: 9px; width: fit-content; cursor: pointer; }
+  label > span { min-width: 0; overflow-wrap: anywhere; }
+  input[type='checkbox'] { accent-color: var(--accent); flex: none; width: 14px; height: 14px; margin: 3px 0 0; cursor: pointer; }
+  .grant bdi { display: block; color: var(--accent); }
+  small { display: block; font-size: var(--t-small); line-height: 1.35; }
+  footer, form { justify-content: flex-end; }
+  footer button { min-width: 78px; }
+  form input { min-width: 0; }
+  form { gap: 5px; }
+  @keyframes reveal { from { opacity: 0; transform: translateY(6px); } }
+  @media (max-height: 610px) {
+    header, footer, form { padding-block: 6px; }
+    .body { padding-top: 5px; gap: 6px; }
+    pre { line-height: 1.38; padding-block: 5px; }
+    label { line-height: 1.35; }
+  }
+  @media (prefers-reduced-motion: reduce) { .ask { animation: none; } }
+  @media (max-height: 400px) {
+    .ask { margin-bottom: 5px; max-height: calc(100vh - max(57px,18vh) - var(--strip) - 79px); }
+    header, footer, form { padding-block: 4px; }
+    strong { font-size: var(--t-ui); }
+  }
 </style>

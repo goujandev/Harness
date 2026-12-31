@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.4" fill="#181B1C"/><path d="M3 3h3v4h4V3h3v10h-3V9H6v4H3z" fill="#D8A47F"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Alloy</title>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="15" fill="#28292b" stroke="#515257"/>
+  <path d="M5 32Q5 31 8 30C22 26 26 21 30.5 10.5Q32 6 34 10.5C39 23 43 26 56 30Q62 32 56 34C43 38 38 42 34 53Q32 58 30 53C25 41 21 38 8 34Q5 33 5 32Z" fill="#f6f7ff"/>
+</svg>

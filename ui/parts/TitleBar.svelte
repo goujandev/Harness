@@ -1,33 +1,78 @@
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount } from 'svelte';
+  import { ArrowLeft, ArrowRight, Command, Ellipsis, FileText, FolderOpen, GitBranch, Minus, PanelLeft, Power, Search, Settings, SquarePen, Terminal, X } from '@lucide/svelte';
   import { app } from '../lib/app.svelte';
-  import Icon from './Icon.svelte';
-  import Mark from './Mark.svelte';
-  import Meter from './Meter.svelte';
+  import Menu from './Menu.svelte';
   const win = getCurrentWindow();
   let big = $state(false);
-  onMount(() => { const see = async () => (big = await win.isMaximized()); void see(); const off = win.onResized(see); return () => void off.then((f) => f()); });
-  const wide = $derived(app.sidebar && app.folders.length > 0);
+  onMount(() => {
+    let revision = 0;
+    const see = async () => {
+      const request = ++revision;
+      const maximized = await win.isMaximized();
+      if (revision !== request) return;
+      big = maximized;
+      document.getElementById('app')?.classList.toggle('maximized', big);
+    };
+    void see();
+    const off = win.onResized(see);
+    return () => void off.then(f => f());
+  });
+  async function close() { await app.closeWindow(); }
+  const tools = $derived([
+    { label: 'Command palette', icon: Command, run: () => { app.overlay = 'palette'; } },
+    { label: 'New chat', icon: SquarePen, run: () => app.newChat() },
+    { label: 'Open folder', icon: FolderOpen, run: () => app.addFolder() },
+    { label: 'Project instructions', icon: FileText, run: () => app.settingsPage('instructions') },
+    { label: 'Git changes', icon: GitBranch, disabled: !app.folder, divide: true, run: () => app.showChanges() },
+    { label: 'Processes', icon: Terminal, run: () => { app.panel = { kind: 'procs' }; } },
+    { label: 'Settings', icon: Settings, divide: true, run: () => app.settingsPage() },
+    { label: 'Quit Alloy', icon: Power, run: () => app.quit() },
+  ]);
 </script>
 <header data-tauri-drag-region>
-  <div class={['left', wide && 'wide']} data-tauri-drag-region>
-    <button class="logo" title="Commands (Ctrl+K)" aria-label="Open command palette" onclick={() => (app.overlay = 'palette')}><Mark busy={app.running} clicks={app.clicks} />{#if wide || !app.folders.length}<span>Harness</span>{/if}</button>
-    {#if app.folders.length}<button class="quiet icon" title="Toggle sidebar (Ctrl+B)" aria-label="Toggle sidebar" onclick={() => (app.sidebar = !app.sidebar)}><Icon name="side" /></button>{/if}
+  <div class={['nav', { compact: !app.showSidebar }]} data-tauri-drag-region>
+    <div class="lights">
+      <button class="red" title="Close" aria-label="Close" onclick={close}><X size={9} /></button>
+      <button class="yellow" title="Minimise" aria-label="Minimise" onclick={() => win.minimize()}><Minus size={10} /></button>
+      <button class="green" title={big ? 'Restore' : 'Maximise'} aria-label={big ? 'Restore' : 'Maximise'} onclick={() => win.toggleMaximize()}><i></i></button>
+    </div>
+    <button class="quiet icon" title="Toggle sidebar (Ctrl+B)" aria-label="Toggle sidebar" aria-pressed={app.showSidebar} onclick={() => app.toggleSidebar()}><PanelLeft size={15} /></button>
+    <button class="quiet icon" title="Back (Alt+Left)" aria-label="Back" disabled={!app.canBack} onclick={() => app.navigateBy(-1)}><ArrowLeft size={16} /></button>
+    <button class="quiet icon" title="Forward (Alt+Right)" aria-label="Forward" disabled={!app.canForward} onclick={() => app.navigateBy(1)}><ArrowRight size={16} /></button>
+    <div class="grow" data-tauri-drag-region></div>
+    {#if !app.showSidebar}<button class="quiet icon" title="New chat (Ctrl+N)" aria-label="New chat" onclick={() => app.newChat()}><SquarePen size={15} /></button>{/if}
+    <button class="quiet icon" title="Search chats (Ctrl+K)" aria-label="Search chats" onclick={() => (app.overlay = 'palette')}><Search size={16} /></button>
   </div>
-  <div class="title clip" data-tauri-drag-region>{app.folder ? (app.chat?.title ?? 'New chat') : ''}</div>
-  {#if app.folder}
-    {#if app.agents || app.settings.instructions.trim()}<button class="quiet" title="Instructions are active. Click to edit." onclick={() => { app.section = 'instructions'; app.overlay = 'settings'; }}><Icon name="doc" size={14} />{app.agents ? 'AGENTS.md' : 'Instructions'}</button>{/if}
-    {#if app.badServers.length}<button class="quiet bad" onclick={() => { app.section = 'mcp'; app.overlay = 'settings'; }}>{app.badServers.length === 1 ? `${app.badServers[0].name} stopped` : `${app.badServers.length} servers stopped`}</button>{/if}
-    {#if app.activeProcs.length}<button class="quiet" onclick={() => (app.panel = { kind: 'procs' })}><Icon name="term" /><span class="num">{app.activeProcs.length} running</span></button>{/if}
-    {#if app.git.repo}<button class="quiet" aria-expanded={app.panel?.kind === 'changes'} title="Changes (Ctrl+J)" onclick={() => (app.panel = app.panel?.kind === 'changes' ? null : { kind: 'changes' })}><Icon name="branch" /><span class="clip br">{app.git.branch}</span>{#if app.git.files.length}<span class="count num">{app.git.files.length}</span>{/if}</button>{/if}
-    <Meter />
-  {/if}
-  <div class="win"><button aria-label="Minimise" onclick={() => win.minimize()}><svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg></button><button aria-label={big ? 'Restore' : 'Maximise'} onclick={() => win.toggleMaximize()}><svg viewBox="0 0 10 10">{#if big}<path d="M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2" />{:else}<path d="M.5.5h9v9h-9z" />{/if}</svg></button><button class="close" aria-label="Close" onclick={() => win.close()}><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg></button></div>
+  <div class="grow" data-tauri-drag-region></div>
+  {#if app.zoom !== 100}<button class="quiet zoom" title="Reset zoom (Ctrl+0)" aria-label="Reset zoom" onclick={() => app.setZoom(100)}>{app.zoom}%</button>{/if}
+  {#if app.badServers.length}<button class="quiet" title="Check MCP connections" onclick={() => app.settingsPage('mcp')}><span class="warn">Server unavailable</span></button>{/if}
+  {#if app.activeProcs.length}<button class="quiet" title="Running processes" aria-label="Running processes" onclick={() => (app.panel = { kind: 'procs' })}><Terminal size={14} /><span class="dot"></span></button>{/if}
+  <Menu label="Alloy menu" items={tools} right icon><Ellipsis size={17} /></Menu>
 </header>
 <style>
-  header { position: relative; z-index: 45; display: flex; align-items: center; gap: 6px; height: 44px; flex: none; user-select: none; } .left { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-left: 10px; } .wide { width: 260px; padding-right: 8px; }
-  .logo { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--r2); background: none; color: var(--accent); } .logo:hover { background: var(--raised); } .logo span { color: var(--text); font: 750 17px var(--display); letter-spacing: -.01em; }
-  .title { flex: 1; align-self: stretch; padding: 0 8px; color: var(--muted); font-weight: 500; line-height: 44px; } .br { max-width: 150px; } .count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--ink); font: 700 11.5px/18px var(--display); text-align: center; }
-  .win { display: flex; align-self: stretch; margin-left: 4px; } .win button { display: grid; place-items: center; width: 44px; height: 100%; padding: 0; border: 0; background: none; color: var(--muted); } .win button:hover { background: var(--raised); color: var(--text); } .win .close:hover { background: #c42b1c; color: #fff; } .win svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
+  header, .nav, .lights { display: flex; align-items: center; }
+  header { height: var(--strip); padding-right: 9px; flex: none; }
+  .nav { width: var(--side); height: 100%; padding-inline: clamp(13px,1.15vw,23px) 7px; }
+  .compact { width: 260px; }
+  .nav:not(.compact) { background: var(--sidebar-glass); box-shadow: var(--sidebar-edge); }
+  .zoom { font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+  .grow { height: 100%; }
+  header :global(.quiet.icon) { width: clamp(26px,2.1vw,39px); height: 26px; color: var(--faint); }
+  .lights { gap: clamp(7px,.54vw,11px); margin-right: clamp(9px,.83vw,17px); }
+  .lights button {
+    display: grid; place-items: center; width: clamp(12px,.93vw,18px); aspect-ratio: 1; border-radius: 50%;
+    box-shadow: inset 0 0 0 1px #ffffff38, inset 0 1px 2px #ffffff28, 0 1px 3px #0005; color: #271f1db8;
+  }
+  .red { background: #fa635c; } .yellow { background: #fbbc31; } .green { background: #35c749; }
+  .lights :global(svg), i { opacity: 0; }
+  .lights:hover :global(svg), .lights:hover i, button:focus-visible :global(svg), button:focus-visible i { opacity: 1; }
+  i { width: 6px; height: 6px; background: linear-gradient(45deg, currentColor 42%, transparent 42% 58%, currentColor 58%); }
+  .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+  @media (min-width: 1650px) {
+    .nav { padding-inline: 23px 7px; }
+    .nav .quiet :global(svg) { width: 19px; height: 19px; }
+    .lights { margin-right: 12px; }
+  }
 </style>

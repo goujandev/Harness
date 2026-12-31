@@ -1,0 +1,7 @@
+Alloy invokes unmodified FFmpeg 9.1 and FFprobe in separate processes to read user-selected recordings.
+Copyright (c) the FFmpeg developers. Licensed under the GNU LGPL version 2.1 or later.
+See LICENSE.txt and https://ffmpeg.org/. FFmpeg comes without warranty.
+The exact source archive and build script are included here. To reproduce the build run
+tools/build-media.ps1 in the Alloy repository with PowerShell 7, Git for Windows and the
+Visual Studio 2022 x64 C++ tools. The configure flags are in the script. No source patches.
+The tools can be replaced with compatible builds. Network input is disabled.

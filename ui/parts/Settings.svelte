@@ -1,72 +1,248 @@
 <script lang="ts">
-  import { app, base, effortName } from '../lib/app.svelte';
-  import type { Model } from '../lib/types';
-  import Icon from './Icon.svelte';
+  import { ArchiveRestore, CircleUserRound, DatabaseBackup, Gauge, Globe, ListChecks, Palette, Plug, RadioTower, ShieldCheck, X } from '@lucide/svelte';
+  import { app, base } from '../lib/app.svelte';
+  import { effortFor, enabled, providerLabel, remote } from '../lib/models';
+  import logo from '../../src-tauri/icons/128x128.png';
+  import wordmark from '../../src-tauri/icons/wordmark.svg';
+  import Appearance from './Appearance.svelte';
+  import Connections from './Connections.svelte';
+  import KeyField from './KeyField.svelte';
+  import Profile from './Profile.svelte';
   import Servers from './Servers.svelte';
-  const tabs = [['models', 'Models'], ['instructions', 'Instructions'], ['permissions', 'Permissions'], ['mcp', 'MCP servers'], ['web', 'Web search'], ['limits', 'Limits'], ['backup', 'Backup']];
-  let secret = $state<Record<string, string>>({}), agents = $state(''), rules = $state.raw<[string, string, string][]>([]), edit = $state<Model | null>(null), orig = $state(''), prov = $state({ name: '', base: '' }), adding = $state(false);
+
+  const tabs = [
+    { id: 'appearance', title: 'Appearance', glyph: Palette },
+    { id: 'profile', title: 'Profile', glyph: CircleUserRound },
+    { id: 'models', title: 'Connections', glyph: Plug },
+    { id: 'instructions', title: 'Instructions', glyph: ListChecks },
+    { id: 'permissions', title: 'Permissions', glyph: ShieldCheck },
+    { id: 'mcp', title: 'MCP servers', glyph: RadioTower },
+    { id: 'web', title: 'Web search', glyph: Globe },
+    { id: 'limits', title: 'Limits', glyph: Gauge },
+    { id: 'backup', title: 'Backups', glyph: DatabaseBackup },
+  ];
+  let agents = $state(''), loadingAgents = $state(false), agentError = $state(false);
+  let rules = $state.raw<[string, string, string][]>([]), readFolders = $state<string[]>([]);
   const s = $derived(app.settings);
-  const keyOf = (p: string) => (p === 'near' ? 'near-api-key' : `provider-${p}`);
-  async function saveKey(name: string) { const k = await app.do<Record<string, boolean>>('set_key', { name, value: secret[name] ?? '' }); if (k) { app.keys = k; secret[name] = ''; app.say('Saved in Credential Manager'); } }
-  async function dropKey(name: string) { if (await app.confirm('Remove this key?', 'It is deleted from Credential Manager.', 'Remove', true)) { const k = await app.do<Record<string, boolean>>('set_key', { name, value: '' }); if (k) app.keys = k; } }
-  $effect(() => { if (app.section === 'instructions' && app.folder) void app.do<string | null>('agents_get', { folder: app.folder }).then((t) => (agents = t ?? '')); if (app.section === 'permissions') void load(); });
-  const load = async () => { rules = (await app.do('allows')) ?? []; };
-  function saveModel(e: Event) { e.preventDefault(); if (!edit) return; const m = $state.snapshot(edit) as Model; m.label ||= base(m.id); void app.save({ models: orig ? s.models.map((x) => (x.id === orig ? m : x)) : [...s.models, m] }); edit = null; }
-  function addProvider(e: Event) { e.preventDefault(); const id = prov.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now().toString(36); void app.save({ providers: [...s.providers, { id, name: prov.name, base: prov.base.trim() }] }); prov = { name: '', base: '' }; adding = false; }
-  const fresh = (): Model => ({ id: '', provider: s.providers[0].id, label: '', context: 128000, price_in: 0, price_out: 0, price_cached: 0, images: false, efforts: [] });
-  async function restore() { if (!(await app.confirm('Replace everything with a backup?', 'All current chats and settings are replaced. API keys stay as they are.', 'Choose backup', true))) return; if (await app.do<boolean>('import_backup')) location.reload(); }
+  const reviewers = $derived(s.models.filter(m => enabled(m) && s.providers.some(p => p.id === m.provider)));
+  const reviewer = $derived(reviewers.find(m => m.id === s.reviewer_model));
+  const sameReviewer = $derived(!!reviewer && !!app.model && remote(reviewer).toLowerCase() === remote(app.model).toLowerCase());
+  async function selectReviewer(id: string) {
+    const model = reviewers.find(m => m.id === id);
+    await app.save({ reviewer_model: model?.id ?? null, reviewer_effort: effortFor(model, 'low') });
+  }
+  const title = $derived(tabs.find(t => t.id === app.section)?.title);
+  let request = 0;
+  async function load() {
+    const n = ++request, chat = app.chatId;
+    const [always, grants] = await Promise.all([app.do<typeof rules>('allows'), chat ? app.do<string[]>('read_folders', { chat }) : []]);
+    if (n === request) { rules = always ?? []; readFolders = grants ?? []; }
+  }
+  async function instructions(folder: string) {
+    loadingAgents = true;
+    const t = await app.do<string | null>('agents_get', { folder });
+    if (app.folder === folder) { agents = t ?? ''; agentError = t === undefined; loadingAgents = false; }
+  }
+  $effect(() => {
+    if (app.section === 'instructions' && app.folder) void instructions(app.folder);
+    if (app.section === 'permissions') void load();
+  });
+  async function write() {
+    if (await app.do('agents_set', { folder: app.folder, text: agents }) !== undefined) {
+      app.say('Saved AGENTS.md'); void app.refresh();
+    }
+  }
+  const focus = (el: HTMLElement) => el.focus({ preventScroll: true });
 </script>
-{#snippet key(name: string, label: string)}
-  <div class="key"><label class="lbl" for={name}>{label}</label>
-    <div class="row"><input id={name} class="field" type="password" autocomplete="off" placeholder={app.keys[name] ? 'Saved. Paste a new one to replace it.' : 'Paste key'} bind:value={secret[name]} onkeydown={(e) => e.key === 'Enter' && secret[name] && saveKey(name)} /><button class="btn" disabled={!secret[name]} onclick={() => saveKey(name)}>Save</button>{#if app.keys[name]}<button class="btn danger" onclick={() => dropKey(name)}>Remove</button>{/if}</div></div>
-{/snippet}
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="veil" onclick={(e) => e.target === e.currentTarget && (app.overlay = null)}>
-  <div class="sheet" role="dialog" aria-modal="true" aria-label="Settings">
-    <div class="tabs"><h2>Settings</h2>{#each tabs as [id, name]}<button class:on={app.section === id} onclick={() => { app.section = id; edit = null; }}>{name}</button>{/each}<span class="grow"></span><span class="faint ver">Harness {app.version}</span></div>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (outside click supplements Escape and the close button) -->
+<div class="veil" onclick={e => { if (e.target === e.currentTarget) app.closeOverlay(); }}>
+  <div class="sheet sheet-glass" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="tabs">
+      <h2>Settings</h2>
+      {#each tabs as t}
+        <button class:on={app.section === t.id} aria-label={t.title} title={t.title} aria-current={app.section === t.id} onclick={() => (app.section = t.id)}>
+          <t.glyph size={16} /><span>{t.title}</span>
+        </button>
+      {/each}
+      <span class="grow"></span>
+      <div class="faint ver" title={'Alloy ' + app.version}>
+        <img alt="" src={logo} width="26" height="26" />
+        <img class="brand" alt="Alloy" src={wordmark} width="76" height="9" />
+        <span>{app.version}</span>
+      </div>
+    </div>
     <div class="page">
-      <button class="quiet icon close" aria-label="Close settings" onclick={() => (app.overlay = null)}><Icon name="x" /></button>
-      {#if app.section === 'models'}
-        {#if edit}
-          <h3>{orig ? 'Edit model' : 'Add model'}</h3>
-          <form onsubmit={saveModel}>
-            <div><label class="lbl" for="mid">Model ID</label><input id="mid" class="field mono" required bind:value={edit.id} placeholder="organisation/model-name" /></div>
-            <div class="two"><div><label class="lbl" for="mlabel">Name shown</label><input id="mlabel" class="field" bind:value={edit.label} /></div><div><label class="lbl" for="mprov">Provider</label><select id="mprov" class="field" bind:value={edit.provider}>{#each s.providers as p}<option value={p.id}>{p.name}</option>{/each}</select></div></div>
-            <div class="two"><div><label class="lbl" for="mctx">Context size (tokens)</label><input id="mctx" class="field" type="number" min="4000" bind:value={edit.context} /></div><div><label class="lbl" for="mpi">Input $ per 1M</label><input id="mpi" class="field" type="number" step="any" min="0" bind:value={edit.price_in} /></div><div><label class="lbl" for="mpc">Cached input $</label><input id="mpc" class="field" type="number" step="any" min="0" bind:value={edit.price_cached} /></div><div><label class="lbl" for="mpo">Output $</label><input id="mpo" class="field" type="number" step="any" min="0" bind:value={edit.price_out} /></div></div>
-            <label class="row"><input type="checkbox" bind:checked={edit.images} />Can see images</label>
-            <fieldset><legend class="lbl">Reasoning levels this API accepts</legend><div class="row wrap">{#each ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as e}<label class="row"><input type="checkbox" value={e} bind:group={edit.efforts} />{effortName(e)}</label>{/each}</div></fieldset>
-            <div class="row end">{#if orig && s.models.length > 1}<button type="button" class="btn danger" onclick={() => { void app.save({ models: s.models.filter((x) => x.id !== orig), model: s.model === orig ? s.models.find((x) => x.id !== orig)!.id : s.model }); edit = null; }}>Remove</button>{/if}<span class="grow"></span><button type="button" class="btn" onclick={() => (edit = null)}>Cancel</button><button class="btn primary">Save model</button></div>
-          </form>
+      <header class="row"><h2 class="grow">{title}</h2><button class="quiet icon" aria-label="Close settings" {@attach focus} onclick={() => app.closeOverlay()}><X size={17} /></button></header>
+      {#key app.section}
+      <section>
+        {#if app.section === 'appearance'}<Appearance />
+        {:else if app.section === 'profile'}<Profile />
+        {:else if app.section === 'models'}<Connections />
+        {:else if app.section === 'instructions'}
+          <div>
+            <h3>For every project</h3>
+            <textarea class="field" rows="5" value={s.instructions} onchange={e => app.save({ instructions: e.currentTarget.value })} aria-label="Global instructions" placeholder="How should Alloy work with you?"></textarea>
+          </div>
+          {#if app.folder}
+            <div class="block">
+              <h3>For {base(app.folder)}</h3>
+              <p>Alloy reads AGENTS.md from the project folder. Save to update that file.</p>
+              <textarea class="field mono" rows="10" bind:value={agents} disabled={loadingAgents || agentError} aria-label="AGENTS.md"></textarea>
+              <div class="row end"><button class="btn primary" disabled={loadingAgents || agentError} onclick={write}>Save AGENTS.md</button></div>
+            </div>
+          {/if}
+        {:else if app.section === 'permissions'}
+          <div>
+            <h3>Default permissions</h3>
+            <select class="field" aria-label="Default permissions" value={app.defaultMode} onchange={e => app.setDefaultMode(e.currentTarget.value)}>
+              <option value="smart">Smart Auto</option>
+              <option value="ai_review">AI Review</option>
+              <option value="ask">Ask</option>
+            </select>
+            <p>Applies to new chats and chats reopened after quitting. Use the menu next to Plan to override it for one chat. Plan is always read-only.</p>
+            <dl>
+              <dt>Ask</dt><dd>Review file edits and actions without a saved rule.</dd>
+              <dt>Smart Auto</dt><dd>Allow routine project reads, Git checks and source file additions. Removing or replacing content, installs, builds, tests, other shell commands and external tools still need approval. Saved rules are ignored.</dd>
+              <dt>AI Review</dt><dd>Use Smart Auto and send eligible approval requests to your chosen reviewer. Sensitive actions and uncertain decisions still come to you.</dd>
+              <dt>Auto edits</dt><dd>Allow file edits, including rewrites. Other actions follow your saved rules.</dd>
+              <dt>Full Access</dt><dd>Allow commands, installations, deletions and connected tools without prompts, including outside the project. Runs with your Windows permissions. Available per chat until you quit.</dd>
+            </dl>
+          </div>
+          <div class="block">
+            <h3>AI Review</h3>
+            <label class="lbl" for="reviewer-model">Reviewer model</label>
+            <select id="reviewer-model" class="field" value={reviewer?.id ?? ''} onchange={e => selectReviewer(e.currentTarget.value)}>
+              <option value="">Ask me directly</option>
+              {#each reviewers as m (m.id)}
+                <option value={m.id}>{m.label} · {providerLabel(s.providers.find(p => p.id === m.provider))}</option>
+              {/each}
+            </select>
+            {#if reviewer && reviewer.reasoning !== 'none' && reviewer.efforts.length}
+              <label class="lbl" for="reviewer-effort">Reviewer reasoning effort</label>
+              <select id="reviewer-effort" class="field" value={effortFor(reviewer, s.reviewer_effort)} onchange={e => app.save({ reviewer_effort: e.currentTarget.value })}>
+                {#each reviewer.efforts as effort}<option value={effort}>{effort}</option>{/each}
+              </select>
+            {/if}
+            {#if s.reviewer_model && !reviewer}
+              <p role="status">The saved reviewer is unavailable. Alloy will ask you until you choose another model.</p>
+            {:else if sameReviewer}
+              <p role="status">This is also your working model. Choose a different reviewer or Alloy will ask you directly.</p>
+            {/if}
+            <p>AI Review sends your current task text, recent tool names and outcomes, and the proposed action or file diff to this connection. API charges or subscription limits may apply.</p>
+            <p>The reviewer has no tools and can approve only one action at a time. Alloy asks you if the reviewer is unavailable, times out or returns an unclear answer. Review decisions appear in chat activity.</p>
+            <p>Project scripts, installs, destructive commands, external tools and access outside the project still require your approval.</p>
+          </div>
+          <div class="block">
+            <h3>Read-only folders for this chat session</h3>
+            <p>Smart Auto and AI Review can ask for one read or access to a folder and its subfolders until you quit or change permission mode.</p>
+            {#if readFolders.length}
+              <div class="cards">
+                {#each readFolders as folder}
+                  <div><bdi class="mono grow selectable">{folder}</bdi>
+                    <button class="btn" onclick={async () => { await app.do('revoke_read', { chat: app.chatId, folder }); await load(); }}>Revoke</button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+          <div class="block">
+            <h3>Always allowed</h3>
+            {#if !rules.length}<p>No saved rules. Choose “Always allow” when approving a command, site or tool to save one.</p>{/if}
+            <div class="cards">
+              {#each rules as [folder, kind, value]}
+                <div>
+                  <span class="grow"><span class="mono selectable">{kind === 'search' ? 'Web search' : value}</span>
+                    <span class="faint clip">{kind === 'command' ? 'Command in ' + folder : kind === 'site' ? 'Site' : kind === 'mcp' ? 'MCP tool' : 'Every search'}</span>
+                  </span>
+                  <button class="btn" onclick={async () => { await app.do('disallow', { folder, kind, value }); await load(); }}>Remove</button>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {:else if app.section === 'mcp'}
+          <div class="server-page"><Servers /></div>
+        {:else if app.section === 'web'}
+          <p>Search uses a separate API key. Each search requires approval unless you have an applicable saved rule.</p>
+          <div><label class="lbl" for="search">Search provider</label>
+            <select id="search" class="field" value={s.search_provider} onchange={e => app.save({ search_provider: e.currentTarget.value })}>
+              <option value="brave">Brave Search</option><option value="tavily">Tavily</option>
+            </select>
+          </div>
+          {#key s.search_provider}<KeyField name={'search-' + s.search_provider} />{/key}
+        {:else if app.section === 'limits'}
+          <div class="setting-row"><div><label for="lim">Spending limit per task</label><p>Estimated API cost in USD. Leave blank for no limit.</p></div>
+            <input id="lim" class="field narrow" type="number" min="0.01" step="0.01" placeholder="No limit" value={s.task_limit ?? ''} onchange={e => app.save({ task_limit: e.currentTarget.value ? Math.max(.01, e.currentTarget.valueAsNumber || 0) : null })} />
+          </div>
+          <div class="setting-row block"><div><label for="cmp">Summarise earlier messages</label><p>Token threshold for long conversations.</p></div>
+            <input id="cmp" class="field narrow" type="number" min="10000" step="10000" value={s.compact_at} onchange={e => app.save({ compact_at: Math.max(10000, Math.round(e.currentTarget.valueAsNumber) || 200000) })} />
+          </div>
+          <div class="setting-row block"><div><label for="cto">Command timeout</label><p>Stop commands after this many seconds.</p></div>
+            <input id="cto" class="field narrow" type="number" min="5" max="600" value={s.command_timeout} onchange={e => app.save({ command_timeout: Math.min(600, Math.max(5, Math.round(e.currentTarget.valueAsNumber) || 120)) })} />
+          </div>
         {:else}
-          <h3>API keys</h3>{#each s.providers as p}{@render key(keyOf(p.id), p.name)}{/each}
-          {#if adding}<form onsubmit={addProvider}><div class="two"><div><label class="lbl" for="pn">Name</label><input id="pn" class="field" required bind:value={prov.name} /></div><div><label class="lbl" for="pb">Base URL</label><input id="pb" class="field" required type="url" bind:value={prov.base} placeholder="https://…/v1" /></div></div><div class="row end"><button type="button" class="btn" onclick={() => (adding = false)}>Cancel</button><button class="btn primary">Add provider</button></div></form>{:else}<button class="btn" onclick={() => (adding = true)}>Add provider</button>{/if}
-          <h3>Models</h3><div class="cards">{#each s.models as m}<button onclick={() => { edit = { ...m, efforts: [...m.efforts] }; orig = m.id; }}><span class="grow"><strong>{m.label}</strong><span class="faint mono clip">{m.id}</span></span><span class="faint">{m.images ? 'Images' : 'Text only'}</span></button>{/each}</div><button class="btn" onclick={() => { edit = fresh(); orig = ''; }}>Add model</button>
-          <h3>Vision model</h3><p class="muted">Describes images for models that can’t see them.</p><select class="field" value={s.vision_model ?? ''} onchange={(e) => app.save({ vision_model: e.currentTarget.value || null })} aria-label="Vision model"><option value="">None</option>{#each s.models.filter((m) => m.images) as m}<option value={m.id}>{m.label}</option>{/each}</select>
+          <div><h3>Local backup</h3><p>Save your projects, conversations, drafts, images, approvals and settings in one database. Project files, API keys and session-only grants stay out of the backup.</p></div>
+          <div class="row">
+            <button class="btn primary" onclick={() => app.exportBackup()}>Export backup</button>
+            <button class="btn" onclick={() => app.importBackup()}><ArchiveRestore size={15} />Restore backup</button>
+          </div>
         {/if}
-      {:else if app.section === 'instructions'}
-        <h3>For every folder</h3><textarea class="field" rows="7" value={s.instructions} onchange={(e) => app.save({ instructions: e.currentTarget.value })} aria-label="Global instructions" placeholder="For example: use British English. Run the tests after each change."></textarea>
-        {#if app.folder}<h3>For {base(app.folder)}</h3><p class="muted">Stored as AGENTS.md in the folder.</p><textarea class="field mono" rows="12" bind:value={agents} aria-label="AGENTS.md"></textarea><div class="row end"><button class="btn primary" onclick={async () => { if ((await app.do('agents_set', { folder: app.folder, text: agents })) !== undefined) { app.say('Saved AGENTS.md'); void app.refresh(); } }}>Save AGENTS.md</button></div>{/if}
-      {:else if app.section === 'permissions'}
-        <h3>Always allowed</h3>{#if !rules.length}<p class="muted">Nothing yet. Tick “Always allow” when approving a command, site or tool.</p>{/if}
-        <div class="cards">{#each rules as [f, k, v]}<div><span class="grow"><span class="mono">{k === 'search' ? 'Web search' : v}</span><span class="faint clip">{k === 'command' ? `Command in ${f}` : k === 'site' ? 'Site' : k === 'mcp' ? 'MCP tool' : 'Every search'}</span></span><button class="btn" onclick={async () => { await app.do('disallow', { folder: f, kind: k, value: v }); void load(); }}>Remove</button></div>{/each}</div>
-      {:else if app.section === 'mcp'}<Servers />
-      {:else if app.section === 'web'}
-        <h3>Web search</h3><p class="muted">The agent can search only when a key is set. Each search asks first.</p><select class="field" value={s.search_provider} onchange={(e) => app.save({ search_provider: e.currentTarget.value })} aria-label="Search provider"><option value="brave">Brave Search</option><option value="tavily">Tavily</option></select>{@render key(`search-${s.search_provider}`, 'API key')}
-      {:else if app.section === 'limits'}
-        <h3>Limits</h3>
-        <div><label class="lbl" for="lim">Spending limit per task ($)</label><input id="lim" class="field" type="number" min="0.01" step="0.01" placeholder="No limit" value={s.task_limit} onchange={(e) => app.save({ task_limit: e.currentTarget.valueAsNumber || null })} /></div>
-        <div><label class="lbl" for="cmp">Summarise older messages above (tokens)</label><input id="cmp" class="field" type="number" min="10000" step="10000" value={s.compact_at} onchange={(e) => app.save({ compact_at: Math.max(10000, e.currentTarget.valueAsNumber || 200000) })} /></div>
-        <div><label class="lbl" for="cto">Stop commands after (seconds)</label><input id="cto" class="field" type="number" min="5" max="600" value={s.command_timeout} onchange={(e) => app.save({ command_timeout: Math.min(600, Math.max(5, e.currentTarget.valueAsNumber || 120)) })} /></div>
-      {:else}
-        <h3>Backup</h3><p class="muted">Chats, images and settings in one file. API keys are never included.</p><div class="row"><button class="btn primary" onclick={async () => { const f = await app.do<string | null>('export_backup'); if (f) app.say(`Saved ${base(f)}`); }}>Export backup</button><button class="btn" onclick={restore}>Restore backup</button></div>
-      {/if}
+      </section>
+      {/key}
     </div>
   </div>
 </div>
+
 <style>
-  .sheet { display: flex; width: min(820px, calc(100vw - 48px)); height: min(640px, calc(100vh - 48px)); border: 1px solid var(--line); border-radius: var(--r3); background: var(--surface); overflow: hidden; }
-  .tabs { display: flex; flex-direction: column; width: 184px; flex: none; padding: var(--s4) var(--s2); border-right: 1px solid var(--line); } h2 { padding: 0 var(--s2) var(--s3); font: 750 22px var(--display); } .tabs button { height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r2); background: none; color: var(--muted); text-align: left; } .tabs button:hover { color: var(--text); } .tabs .on { background: var(--accent); color: var(--ink); font-weight: 600; } .ver { padding: 0 var(--s2); font-size: var(--t-small); }
-  .page { position: relative; display: flex; flex: 1; flex-direction: column; align-items: stretch; gap: var(--s3); min-width: 0; padding: var(--s5); overflow: auto; } .page > :global(.btn) { align-self: flex-start; } .close { position: absolute; top: var(--s3); right: var(--s3); } h3 { margin-top: var(--s4); font: 700 17px var(--display); } h3:first-of-type { margin-top: 0; }
-  form { display: flex; flex-direction: column; gap: var(--s3); } .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); } .end { justify-content: flex-end; } .wrap { flex-wrap: wrap; gap: var(--s3); } fieldset { margin: 0; padding: 0; border: 0; } input[type='checkbox'] { accent-color: var(--accent); }
-  .cards { display: flex; flex-direction: column; gap: 6px; } .cards > * { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r2); background: none; text-align: left; } .cards button:not(.btn):hover { border-color: var(--line-strong); } .cards strong, .cards .grow > span { display: block; font-weight: 500; }
+  .sheet { display: flex; width: min(840px,calc(100vw - 42px)); height: min(648px,calc(100vh - 44px)); border-radius: 21px; overflow: hidden; background: linear-gradient(127deg,#2530405e,transparent 58%),#191d22ee; animation: rise var(--slow) var(--ease); }
+  .tabs { display: flex; flex-direction: column; flex: none; width: 194px; padding: 21px 12px 15px; background: #070d132b; border-right: 1px solid var(--line); overflow-y: auto; gap: 3px; }
+  .tabs h2 { padding: 0 11px 15px; font-size: 18px; letter-spacing: -.45px; }
+  .tabs button { display: flex; align-items: center; flex-shrink: 0; gap: 11px; height: 36px; border-radius: 9px; color: var(--muted); padding: 0 12px; }
+  .tabs button:hover { color: var(--text); background: var(--hover); }
+  .tabs .on, .tabs .on:hover { color: var(--accent); background: var(--accent-soft); font-weight: 540; }
+  .tabs .ver { display:flex; gap:7px; align-items:center; padding: 14px 5px 0; font-size: var(--t-small); }
+  .ver .brand { opacity:.9; width:min(72px,40%); height:auto; }
+  .page { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  header { padding: 17px 18px 16px 27px; flex: none; }
+  header h2 { font-size: 19px; font-weight: 560; letter-spacing: -.55px; }
+  section { min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 22px; overflow-y: auto; padding: 3px 25px 26px 27px; scrollbar-gutter: stable; animation: fade var(--fast); }
+  section > :global(*) { flex-shrink: 0; }
+  section :global(h3), label { font-size: calc(var(--t-ui) + 1px); font-weight: 540; }
+  section :global(p) { color: var(--muted); font-size: var(--t-ui); line-height: 1.58; overflow-wrap: anywhere; }
+  section :global(p.good) { color: var(--good); } section :global(p.bad) { color: var(--bad); }
+  section :global(strong + p), section :global(label + p), h3 + p { margin-top: 4px; font-size: var(--t-small); color: var(--faint); }
+  section :global(.block) { padding-top: 18px; border-top: 1px solid var(--line); }
+  section :global(.setting-row) { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+  section :global(.toggle) { display: flex; width: 35px; height: 20px; border-radius: 999px; padding: 3px; background: var(--line-strong); flex-shrink: 0; }
+  section :global(.toggle)::after { content: ''; width: 14px; height: 14px; background: var(--text); border-radius: 50%; transition: transform var(--fast); }
+  section :global(.toggle[aria-checked=true]) { background: var(--accent); }
+  section :global(.toggle[aria-checked=true])::after { background: var(--ink); transform: translateX(15px); }
+  .server-page { display: flex; flex-direction: column; gap: 12px; }
+  textarea, .end, .cards:not(:empty) { margin-top: 10px; }
+  .end { justify-content: flex-end; }
+  #reviewer-model, #reviewer-effort { margin-bottom: 10px; }
+  label[for='reviewer-model'] { display: block; margin-top: 12px; }
+  .narrow { flex: none; width: 110px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 12px 20px; margin: 15px 0 0; }
+  dt { font-weight: 520; } dd { margin: 0; color: var(--muted); }
+  .cards > div { display: flex; gap: 10px; align-items: center; padding: 10px 0; overflow-wrap: anywhere; }
+  .cards > div + div { border-top: 1px solid var(--line); }
+  .cards .faint { display: block; font-size: var(--t-small); }
+  @media (max-width: 790px) {
+    .sheet { width: calc(100vw - 22px); } .tabs { width: 160px; padding-inline: 8px; }
+    section { padding-inline: 18px 13px; } header { padding-inline: 18px 10px; }
+  }
+  @media (max-height: 585px) {
+    .sheet { height: calc(100vh - 24px); } .tabs button { height: 31px; } .tabs { padding-block: 14px; } header { padding-block: 11px; }
+  }
+  @media (max-width: 650px) {
+    .tabs { width: 52px; padding: 8px; scrollbar-width: none; }
+    .tabs h2, .tabs button span, .tabs .ver span, .tabs .brand { display: none; }
+    .tabs button { padding: 0; justify-content: center; }
+    .tabs .ver { padding: 8px 0 0; justify-content: center; }
+    section { padding: 1px 12px 14px 14px; gap: 16px; }
+    section :global(.setting-row) { gap: 8px; }
+    header { padding: 8px 10px 8px 14px; }
+    header h2 { font-size: 16px; }
+  }
 </style>

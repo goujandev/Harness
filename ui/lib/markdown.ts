@@ -19,7 +19,8 @@ import sql from 'highlight.js/lib/languages/sql';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
-import { Marked, type Token } from 'marked';
+import { Marked } from 'marked';
+import { picturePath } from './media.ts';
 
 for (const [n, l] of Object.entries({ bash, c, cpp, csharp, css, diff, go, ini, java, javascript, json, lua, markdown, powershell, python, rust, sql, typescript, xml, yaml })) hljs.registerLanguage(n, l);
 hljs.registerAliases(['toml'], { languageName: 'ini' });
@@ -30,7 +31,7 @@ const FILE = /^(?:[\w@.()\[\]-]+[\\/])*[\w@.()\[\]-]+\.(?:rs|toml|lock|[cm]?[jt]
 export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 export function highlight(code: string, lang: string): string {
-  const l = EXT[lang] ?? lang;
+  const l = Object.hasOwn(EXT, lang) ? EXT[lang] : lang;
   return hljs.getLanguage(l) && code.length < 60_000 ? hljs.highlight(code, { language: l, ignoreIllegals: true }).value : esc(code);
 }
 export const langOf = (path: string) => path.split('.').pop()?.toLowerCase() ?? '';
@@ -40,12 +41,20 @@ const md = new Marked({
   renderer: {
     // Raw HTML from the model is shown as text, never run.
     html: ({ text }) => esc(text),
-    image: ({ text, href }) => esc(text || href),
+    image: ({ text, href }) => {
+      const path = picturePath(href);
+      return path ? '<button class="file" data-file="' + esc(path) + '">' + esc(text || path) + '</button>' : esc(text || href);
+    },
     link({ href, tokens }) {
       const inner = this.parser.parseInline(tokens);
+      const picture = picturePath(href);
+      if (picture) return '<button class="file" data-file="' + esc(picture) + '">' + inner + '</button>';
       return /^https?:\/\//i.test(href) ? `<a href="${esc(href)}" title="${esc(href)}">${inner}</a>` : FILE.test(href) ? `<button class="file" data-file="${esc(href)}">${inner}</button>` : inner;
     },
-    codespan: ({ text }) => (FILE.test(text) ? `<button class="file" data-file="${esc(text)}">${esc(text)}</button>` : `<code>${esc(text)}</code>`),
+    codespan({ text }) {
+      const path = picturePath(text);
+      return path || FILE.test(text) ? '<button class="file" data-file="' + esc(path || text) + '">' + esc(text) + '</button>' : '<code>' + esc(text) + '</code>';
+    },
     code({ text, lang }) {
       const l = (lang ?? '').split(/[\s:{]/)[0].toLowerCase();
       return `<div class="code"><header><span>${esc(l || 'text')}</span><button class="quiet" data-copy>Copy</button></header><pre><code>${highlight(text, l)}</code></pre></div>`;
@@ -54,17 +63,56 @@ const md = new Marked({
 });
 
 const cache = new Map<string, string>();
+let cachedChars = 0;
 /** One string of HTML per block. Finished blocks are cached, so streaming only redraws the last one. */
 export function blocks(text: string, streaming: boolean): string[] {
   const tokens = md.lexer(text);
-  const links = tokens.links;
+  // The same reference label can point to different URLs in different replies.
+  const independent = !Object.keys(tokens.links).length;
   const list = tokens.filter((t) => t.type !== 'space');
   return list.map((t, i) => {
     const live = streaming && i === list.length - 1;
-    const hit = cache.get(t.raw);
+    const hit = independent ? cache.get(t.raw) : undefined;
     if (hit !== undefined) return hit;
-    const html = md.parser(Object.assign([t] as Token[], { links }) as any) as string;
-    if (!live) { if (cache.size > 3000) cache.clear(); cache.set(t.raw, html); }
+    const html = md.parser([t]);
+    if (independent && !live && html.length < 120_000) {
+      if (cache.size >= 3000 || cachedChars >= 2_000_000) {
+        cache.clear();
+        cachedChars = 0;
+      }
+      cache.set(t.raw, html);
+      cachedChars += t.raw.length + html.length;
+    }
     return html;
-  });
+  }).filter(Boolean);
+}
+
+// Only ordinary local references become previews. Never fetch a remote image,
+// mistake a code example for an output, or inspect a link's display text.
+export function pictures(text: string, folder: string, changed: string[] = []) {
+  const paths = new Map<string, string>();
+  const root = folder.replaceAll('\\', '/').replace(/\/+$/, '') + '/';
+  function add(raw: string) {
+    const path = picturePath(raw);
+    if (!path || paths.size >= 8) return;
+    if (/^[a-z]:\//i.test(path) && !path.toLowerCase().startsWith(root.toLowerCase())) return;
+    const relative = path.toLowerCase().startsWith(root.toLowerCase()) ? path.slice(root.length) : path;
+    paths.set(relative.toLowerCase(), relative);
+  }
+  changed.forEach(add);
+  if (/\.(?:svg|png|jpe?g|gif|webp)\b/i.test(text)) {
+    const skip = new Set<object>();
+    md.walkTokens(md.lexer(text), t => {
+      if (skip.has(t)) {
+        if ('tokens' in t) t.tokens?.forEach(token => skip.add(token));
+      } else if (t.type === 'image' || t.type === 'link') {
+        add(t.href);
+        t.tokens?.forEach(token => skip.add(token));
+      } else if (t.type === 'codespan') add(t.text);
+      else if (t.type === 'text') {
+        for (const match of t.text.matchAll(/(?:^|[\s("'“])((?:[a-z]:[\\/][^<>"|\r\n]*?|(?:\.?[\\/])?[\p{L}\d_@.()\\/-]+)\.(?:png|jpe?g|webp|gif|svg))(?=$|[\s)"'”.,;!?])/giu)) add(match[1]);
+      }
+    });
+  }
+  return [...paths.values()];
 }

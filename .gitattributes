@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Preserve packaged checksums under all Windows line-ending settings.
+src-tauri/resources/dictation/* -text
+src-tauri/resources/media/* -text
+tools/build-media.ps1 -text
+ui/art/*.dots -text
+src-tauri/tests/fixtures/*.wav -text
+src-tauri/tests/fixtures/*.mp4 -text

@@ -22,6 +22,9 @@ CREATE INDEX IF NOT EXISTS items_chat ON items(chat, id);
 CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, mime TEXT NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, bytes BLOB NOT NULL, parts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS snaps(task INTEGER NOT NULL, chat INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE, path TEXT NOT NULL, before BLOB, after BLOB NOT NULL, PRIMARY KEY(task, path));
 CREATE TABLE IF NOT EXISTS allows(folder TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(folder, kind, value));
+CREATE TRIGGER IF NOT EXISTS clear_chat_usage AFTER DELETE ON chats BEGIN
+  DELETE FROM settings WHERE key='usage:' || old.id;
+END;
 ";
 
 impl Store {
@@ -45,7 +48,11 @@ impl Store {
         self.db().execute("INSERT INTO settings VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2", params![key, s]).map_err(e)?;
         Ok(())
     }
-    pub fn settings(&self) -> Settings { self.get("app").unwrap_or_default() }
+    pub fn settings(&self) -> Settings {
+        let mut settings: Settings = self.get("app").unwrap_or_default();
+        settings.include_cli();
+        settings
+    }
 
     pub fn touch_folder(&self, path: &str) -> R<()> {
         self.db().execute("INSERT INTO folders VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET opened=?2", params![path, now() as i64]).map_err(e)?;
@@ -81,7 +88,15 @@ impl Store {
         Ok(db.last_insert_rowid())
     }
     pub fn rename(&self, id: i64, title: &str) -> R<()> { self.db().execute("UPDATE chats SET title=?2 WHERE id=?1", params![id, title]).map_err(e)?; Ok(()) }
-    pub fn set_model(&self, id: i64, model: &str, effort: &str) -> R<()> { self.db().execute("UPDATE chats SET model=?2, effort=?3 WHERE id=?1", params![id, model, effort]).map_err(e)?; Ok(()) }
+    /// A populated history belongs to its original connection. Changing effort is safe.
+    pub fn set_model(&self, id: i64, model: &str, effort: &str) -> R<()> {
+        let changed = self.db().execute(
+            "UPDATE chats SET model=?2, effort=?3 WHERE id=?1 AND (model=?2 OR NOT EXISTS(SELECT 1 FROM items WHERE chat=?1))",
+            params![id, model, effort],
+        ).map_err(e)?;
+        if changed != 1 { return Err("Choose a new chat to switch models.".into()); }
+        Ok(())
+    }
     pub fn spend(&self, id: i64, cost: f64, context: Option<u64>) -> R<()> {
         self.db().execute("UPDATE chats SET cost=cost+?2, context=COALESCE(?3,context), updated=?4 WHERE id=?1", params![id, cost, context.map(|c| c as i64), now() as i64]).map_err(e)?;
         Ok(())
@@ -89,7 +104,8 @@ impl Store {
     pub fn delete_chat(&self, id: i64) -> R<()> {
         let db = self.db();
         db.execute("DELETE FROM chats WHERE id=?1", [id]).map_err(e)?;
-        db.execute("DELETE FROM images WHERE NOT EXISTS(SELECT 1 FROM items WHERE instr(items.data, substr(images.id,1,32)))", []).map_err(e)?;
+        db.execute("DELETE FROM images WHERE NOT EXISTS(SELECT 1 FROM items WHERE instr(items.data, substr(images.id,1,32)))
+            AND NOT EXISTS(SELECT 1 FROM settings WHERE key='desktop.v1' AND instr(value, substr(images.id,1,32)))", []).map_err(e)?;
         Ok(())
     }
 
@@ -160,6 +176,11 @@ impl Store {
         self.db().execute("INSERT INTO snaps VALUES(?1,?2,?3,?4,?5) ON CONFLICT(task,path) DO UPDATE SET after=?5", params![task, chat, s.path, s.before, s.after]).map_err(e)?;
         Ok(())
     }
+    pub fn undoable(&self, chat: i64) -> R<std::collections::HashSet<i64>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT DISTINCT task FROM snaps WHERE chat=?1").map_err(e)?;
+        q.query_map([chat], |r| r.get(0)).map_err(e)?.collect::<Result<_, _>>().map_err(e)
+    }
     pub fn snaps(&self, task: i64) -> R<Vec<Snap>> {
         let db = self.db();
         let mut q = db.prepare("SELECT path,before,after FROM snaps WHERE task=?1").map_err(e)?;
@@ -178,27 +199,76 @@ impl Store {
         q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)
     }
 
-    /// A consistent copy of the whole database. It never contains secrets: those live in Credential Manager.
-    pub fn export(&self, to: &Path) -> R<()> {
-        if to.exists() { std::fs::remove_file(to).map_err(|x| x.to_string())?; }
-        self.db().execute("VACUUM INTO ?1", [to.to_string_lossy()]).map_err(e)?;
+    fn check_backup_path(db: &Connection, file: &Path) -> R<()> {
+        let Some(live) = db.path().filter(|s| !s.is_empty()) else { return Ok(()) };
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = format!("{live}{suffix}");
+            if file == Path::new(&path) || same_file::is_same_file(file, path).unwrap_or(false) {
+                return Err("Choose a backup file separate from the open database.".into());
+            }
+        }
         Ok(())
     }
-    /// Replace all data with a backup.
+
+    /// Keep a previous backup intact if SQLite cannot finish the replacement.
+    /// Connection credentials remain in Credential Manager.
+    pub fn export(&self, to: &Path) -> R<()> {
+        let db = self.db();
+        Self::check_backup_path(&db, to)?;
+        let parent = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| err.to_string())?.into_temp_path();
+        db.execute("VACUUM INTO ?1", [temp.to_string_lossy()]).map_err(e)?;
+        temp.persist(to).map_err(|err| err.to_string())?;
+        Ok(())
+    }
+    /// Replace all data with a backup. Credentials are local to this Windows user.
     pub fn import(&self, from: &Path) -> R<()> {
-        let src = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(e)?;
-        src.query_row("SELECT COUNT(*) FROM chats, settings, images", [], |_| Ok(())).map_err(|_| "That is not a Harness backup.".to_string())?;
-        drop(src);
+        self.import_with_keys(from, |name| crate::secrets::get(name).is_some())
+    }
+
+    pub fn import_with_keys(&self, from: &Path, has_key: impl Fn(&str) -> bool) -> R<()> {
         let mut db = self.db();
+        Self::check_backup_path(&db, from)?;
+        let src = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(e)?;
+        src.prepare("SELECT 1 FROM chats, settings, images LIMIT 0").map_err(|_| "That is not an Alloy or Harness backup.".to_string())?;
+        drop(src);
         db.execute("ATTACH ?1 AS b", [from.to_string_lossy()]).map_err(e)?;
-        let r = (|| {
-            let t = db.transaction()?;
-            for n in ["snaps", "items", "chats", "images", "settings", "folders", "allows"] { t.execute(&format!("DELETE FROM main.{n}"), [])?; }
-            for n in ["settings", "folders", "chats", "items", "images", "snaps", "allows"] { t.execute(&format!("INSERT INTO main.{n} SELECT * FROM b.{n}"), [])?; }
-            t.commit()
+        let r = (|| -> R<()> {
+            let t = db.transaction().map_err(e)?;
+            // Read the bindings from the same SQLite snapshot that will be restored.
+            // A backup can outlive a removed connection whose OS credential still exists.
+            fn read<T: serde::de::DeserializeOwned + Default>(t: &Connection, db: &str, key: &str) -> R<T> {
+                let raw: Option<String> = t.query_row(&format!("SELECT value FROM {db}.settings WHERE key=?1"), [key], |r| r.get(0)).optional().map_err(e)?;
+                raw.map(|s| serde_json::from_str(&s).map_err(|_| format!("Could not read the {key} settings. Restore cancelled."))).transpose().map(Option::unwrap_or_default)
+            }
+            let current: Settings = read(&t, "main", "app")?;
+            let incoming: Settings = read(&t, "b", "app")?;
+            let mut ids = std::collections::HashSet::new();
+            for p in &incoming.providers {
+                if p.id.is_empty() || p.id.contains('\0') || !ids.insert(&p.id) {
+                    return Err("The backup contains an invalid or duplicate connection ID.".into());
+                }
+                if p.kind == ProviderKind::Api && !current.providers.iter().any(|old| old.id == p.id && old.kind == p.kind && old.base == p.base)
+                    && has_key(&crate::agent::key_name(&p.id)) {
+                    return Err(format!("Restore cancelled. This backup would send a saved API key to a different address for {}.", p.name));
+                }
+            }
+            let servers: Vec<crate::mcp::Server> = read(&t, "main", "mcp")?;
+            let restored: Vec<crate::mcp::Server> = read(&t, "b", "mcp")?;
+            for s in &restored {
+                let original = servers.iter().find(|old| old.id == s.id && old.url == s.url && old.command == s.command && old.args == s.args && old.folder == s.folder);
+                for (names, previous) in [(&s.env, original.map(|v| &v.env)), (&s.headers, original.map(|v| &v.headers))] {
+                    if names.iter().any(|k| !previous.is_some_and(|x| x.contains(k)) && has_key(&s.secret(k))) {
+                        return Err(format!("Restore cancelled. The backup would reuse a saved secret for a different configuration of {}.", s.name));
+                    }
+                }
+            }
+            for n in ["snaps", "items", "chats", "images", "settings", "folders", "allows"] { t.execute(&format!("DELETE FROM main.{n}"), []).map_err(e)?; }
+            for n in ["settings", "folders", "chats", "items", "images", "snaps", "allows"] { t.execute(&format!("INSERT INTO main.{n} SELECT * FROM b.{n}"), []).map_err(e)?; }
+            t.commit().map_err(e)
         })();
         let _ = db.execute("DETACH b", []);
-        r.map_err(e)
+        r
     }
 }
 
@@ -206,6 +276,23 @@ impl Store {
 mod tests {
     use super::*;
     fn user(t: &str) -> Item { Item::User { msg: NewMessage { text: t.into(), ..Default::default() }, seen: vec![], at: 0, undone: false, steer: false } }
+    #[test]
+    fn history_stays_on_its_route_and_usage_is_removed_with_it() {
+        let db = Store::memory().unwrap();
+        let c = db.new_chat("a", "One", "near:a", "high").unwrap();
+        db.set_model(c, "codex:b", "high").unwrap();
+        db.add(c, user("private")).unwrap();
+        assert!(db.set_model(c, "near:a", "high").is_err());
+        db.set_model(c, "codex:b", "low").unwrap();
+        assert_eq!(db.chat(c).unwrap().model, "codex:b");
+        assert_eq!(db.chat(c).unwrap().effort, "low");
+        let key = format!("usage:{c}");
+        db.put(&key, &12).unwrap();
+        db.put("desktop.v1", &serde_json::json!({"folder":"a"})).unwrap();
+        db.delete_chat(c).unwrap();
+        assert!(db.get::<i32>(&key).is_none());
+        assert_eq!(db.get::<serde_json::Value>("desktop.v1").unwrap()["folder"], "a");
+    }
     #[test]
     fn chats_branch_search_and_backup() {
         let d = tempfile::tempdir().unwrap();
@@ -225,5 +312,68 @@ mod tests {
         std::fs::write(d.path().join("bad.db"), "nope").unwrap();
         assert!(s.import(&d.path().join("bad.db")).is_err());
         assert_eq!(s.chats().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn backup_cannot_rebind_local_secrets_and_failed_restore_keeps_live_state() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("restore.db");
+        let live = Store::memory().unwrap();
+        let saved = Store::memory().unwrap();
+        let chat = live.new_chat("work", "Keep this", "m", "low").unwrap();
+        let mut settings = Settings::default();
+        settings.providers[0].base = "https://different.example/v1".into();
+        saved.put("app", &settings).unwrap();
+        saved.export(&path).unwrap();
+        assert!(live.import_with_keys(&path, |k| k == "near-api-key").unwrap_err().contains("API key"));
+        assert_eq!(live.chat(chat).unwrap().title, "Keep this");
+        assert_eq!(live.settings(), Settings::default());
+        let mut server = crate::mcp::Server {
+            id: "local".into(), name: "Books".into(), command: "books".into(), env: vec!["TOKEN".into()], ..Default::default()
+        };
+        live.put("mcp", &[&server]).unwrap();
+        server.args.push("changed".into());
+        saved.put("mcp", &[&server]).unwrap();
+        saved.export(&path).unwrap();
+        assert!(live.import_with_keys(&path, |k| k == "mcp-local-TOKEN").unwrap_err().contains("secret"));
+        assert!(live.chat(chat).is_ok());
+        // A fresh device with no keys can restore the same configuration.
+        live.import_with_keys(&path, |_| false).unwrap();
+        assert_eq!(live.settings(), settings);
+        assert!(live.chat(chat).is_err());
+        // Restoring onto the original device is safe with keys still saved.
+        live.import_with_keys(&path, |_| true).unwrap();
+    }
+
+    #[test]
+    fn backups_keep_the_previous_copy_until_complete_and_restore_project_state() {
+        let d = tempfile::tempdir().unwrap();
+        let live = d.path().join("live.db");
+        let backup = d.path().join("backup.db");
+        let store = Store::open(&live).unwrap();
+        let id = store.new_chat("work", "My project", "codex:model", "high").unwrap();
+        store.add(id, user("first")).unwrap();
+        store.export(&backup).unwrap();
+        let first = std::fs::read(&backup).unwrap();
+        store.add(id, user("second")).unwrap();
+        let state = serde_json::json!({"drafts":{"chat:1":{"text":"unfinished"}},"pins":[id],"folder":"work"});
+        store.put("desktop.v1", &state).unwrap();
+        store.allow("work", "external", "fixture").unwrap();
+        assert!(store.export(&live).is_err());
+        assert!(store.import(&live).is_err());
+        assert!(store.export(&d.path().join("live.db-wal")).is_err());
+        // VACUUM is forbidden within a transaction. The first backup must survive.
+        store.db().execute_batch("BEGIN").unwrap();
+        assert!(store.export(&backup).is_err());
+        store.db().execute_batch("ROLLBACK").unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), first);
+        store.export(&backup).unwrap();
+        store.delete_chat(id).unwrap();
+        store.put("desktop.v1", &()).unwrap();
+        store.disallow("work", "external", "fixture").unwrap();
+        store.import(&backup).unwrap();
+        assert_eq!(store.items(id).unwrap().len(), 2);
+        assert_eq!(store.get::<serde_json::Value>("desktop.v1").unwrap(), state);
+        assert!(store.allowed("work", "external", "fixture"));
     }
 }

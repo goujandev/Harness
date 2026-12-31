@@ -1,16 +1,24 @@
 [package]
-name = "harness"
+name = "alloy"
 version.workspace = true
 edition.workspace = true
+
+[features]
+# Compiled only by the isolated desktop integration suite.
+desktop-tests = []
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 harness-core = { path = "../crates/core" }
-tauri = { version = "~2.13.1", features = [] }
+tauri = { version = "~2.13.1", features = ["tray-icon"] }
+window-vibrancy = "0.8"
+cpal = "0.16"
+hound = "3.5"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
 tauri-plugin-dialog = "2.9"
-tauri-plugin-notification = "2.8"
 tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
 serde = { version = "1", features = ["derive"] }

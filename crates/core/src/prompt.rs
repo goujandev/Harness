@@ -25,10 +25,17 @@ Plan mode
 
 Answers
 - Be brief and direct. Lead with the result. Use markdown, and name files as `path/file.ext` or `path/file.ext:12`.
+- When you make an image file, include its project-relative path as a Markdown link. The app will preview the file alongside the conversation.
 - Write maths as plain text or in code. LaTeX is not rendered.
 - Report honestly: say what you checked, what failed and what you did not test.";
 
 pub const PLAN_TAG: &str = "\n\n[plan mode]";
+
+/// Default closed so adding a tool cannot silently grant write access to Plan.
+pub fn plan_tool(name: &str) -> bool {
+    matches!(name, "list_files" | "search_text" | "read_file" | "view_image" | "read_process"
+        | "fetch_page" | "web_search" | "update_checklist" | "investigate")
+}
 
 pub fn system(root: &Path, global: &str, agents: Option<&str>) -> String {
     let mut s = format!("{BASE}\n\nProject folder: {}", root.display());
@@ -48,8 +55,14 @@ pub fn read_tools() -> Vec<Value> {
         tool("list_files", "List files in the project, skipping ignored ones.", json!({"path": {"type": "string", "description": "Folder to list. Default: the project folder."}, "glob": {"type": "string", "description": "Filter such as *.rs or src/**/*.ts"}}), &[]),
         tool("search_text", "Search file contents with a regular expression. Returns path:line: text.", json!({"pattern": {"type": "string"}, "path": {"type": "string", "description": "File or folder to search in."}, "glob": {"type": "string"}, "ignore_case": {"type": "boolean"}}), &["pattern"]),
         tool("read_file", "Read a text file with line numbers. The numbers and the tab after them are not part of the file.", json!({"path": {"type": "string"}, "offset": {"type": "integer", "description": "First line, from 1."}, "limit": {"type": "integer", "description": "Number of lines."}}), &["path"]),
-        tool("view_image", "Look at a PNG, JPG, WebP or GIF inside the project.", json!({"path": {"type": "string"}}), &["path"]),
+        tool("view_image", "Look at a PNG, JPG, SVG, WebP or GIF inside the project.", json!({"path": {"type": "string"}}), &["path"]),
     ]
+}
+
+pub fn generate_image() -> Value {
+    tool("generate_image", "For explicit image creation or editing requests, ask the connected ChatGPT subscription for an image in chat. Returns images directly. No project file is written. Do not retry if unavailable.",
+        json!({"prompt":{"type":"string","description":"Image description or editing instructions."},
+            "reference":{"type":"string","enum":["none","attached","previous"],"description":"For edits only. Use either the latest user images or the last generated images."}}), &["prompt"])
 }
 
 pub fn tools(web_search: bool, mcp: &[Value]) -> Vec<Value> {
@@ -84,6 +97,7 @@ pub fn label(name: &str, a: &Value, done: bool) -> String {
         "search_text" => format!("{} for {}", pick("Searching", "Searched"), short(s(a, "pattern"), 60)),
         "read_file" => format!("{} {p}", pick("Reading", "Read")),
         "view_image" => format!("{} {p}", pick("Viewing", "Viewed")),
+        "generate_image" => pick("Generating an image", "Image generation"),
         "write_file" => format!("{} {p}", pick("Writing", "Wrote")),
         "edit_file" => format!("{} {p}", pick("Editing", "Edited")),
         "run_command" => format!("{} {}", pick("Running", "Ran"), short(s(a, "command"), 80)),

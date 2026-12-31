@@ -33,6 +33,9 @@ pub async fn api(replies: Vec<Value>) -> (String, Log) {
                 };
                 lg.lock().unwrap().push(body);
                 let r = { let mut q = q.lock().unwrap(); if q.len() > 1 { q.pop_front().unwrap() } else { q[0].clone() } };
+                if let Some(ms) = r["fixture_delay_ms"].as_u64() {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
                 let fin = if r["tool_calls"].is_array() { "tool_calls" } else { "stop" };
                 let out = format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
                     json!({"choices": [{"delta": {"reasoning_content": "I should look at this carefully. "}}]}), json!({"choices": [{"delta": r}]}),

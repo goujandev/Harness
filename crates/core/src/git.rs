@@ -9,6 +9,77 @@ pub struct Status { pub repo: bool, pub branch: String, pub files: Vec<Changed> 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Changed { pub path: String, pub code: String }
 
+// Smart Auto reads ordinary project-root repositories in process. No executable
+// lookup, Git aliases, external diff drivers or repository-provided commands.
+fn project_repo(sb: &crate::paths::Sandbox) -> Option<git2::Repository> {
+    let dir = sb.resolve(".git").ok()?;
+    if dir != sb.root().join(".git") || !dir.is_dir() { return None; }
+    let repo = git2::Repository::open(sb.root()).ok()?;
+    if std::fs::canonicalize(repo.workdir()?).ok()? != std::fs::canonicalize(sb.root()).ok()? { return None; }
+    Some(repo)
+}
+
+fn local_status(repo: &git2::Repository) -> Result<Status, git2::Error> {
+    let head = repo.find_reference("HEAD")?;
+    let branch = head.symbolic_target()?.unwrap_or("HEAD").trim_start_matches("refs/heads/").to_string();
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true).recurse_untracked_dirs(true).exclude_submodules(true).update_index(false);
+    let mut files = Vec::new();
+    for entry in repo.statuses(Some(&mut opts))?.iter().take(2000) {
+        let s = entry.status();
+        let code = if s.is_wt_new() { "??".into() } else if s.is_conflicted() { "UU".into() } else {
+            let index = if s.is_index_new() { "A" } else if s.is_index_deleted() { "D" } else if s.is_index_modified() { "M" } else if s.is_index_typechange() { "T" } else { "" };
+            let work = if s.is_wt_deleted() { "D" } else if s.is_wt_modified() { "M" } else if s.is_wt_typechange() { "T" } else { "" };
+            format!("{index}{work}")
+        };
+        files.push(Changed { code, path: entry.path()?.into() });
+    }
+    Ok(Status { repo: true, branch, files })
+}
+
+pub fn smart_status(sb: &crate::paths::Sandbox) -> Status {
+    project_repo(sb).and_then(|r| local_status(&r).ok()).unwrap_or_default()
+}
+
+pub(crate) fn inspect(sb: &crate::paths::Sandbox, args: &[&str]) -> Option<Result<String, String>> {
+    let repo = project_repo(sb)?;
+    let result = match args {
+        ["status"] | ["status", "-s" | "--short" | "--porcelain" | "--porcelain=v1" | "-sb"] => {
+            local_status(&repo).map(|s| {
+                let mut out = format!("Branch {} (project only, submodules excluded)\n", s.branch);
+                for f in s.files { out += &format!("{} {}\n", f.code, f.path); }
+                out
+            })
+        }
+        ["branch", "--show-current"] | ["rev-parse", "--abbrev-ref", "HEAD"] => {
+            repo.find_reference("HEAD").and_then(|h| Ok(h.symbolic_target()?.unwrap_or("HEAD").trim_start_matches("refs/heads/").into()))
+        }
+        ["rev-parse", "--show-toplevel"] => Ok(sb.root().display().to_string()),
+        ["rev-parse", "HEAD"] => repo.head().and_then(|h| h.peel_to_commit()).map(|c| c.id().to_string()),
+        ["diff"] | ["diff", "--cached" | "--staged"] => {
+            let mut opts = git2::DiffOptions::new();
+            opts.ignore_submodules(true);
+            let diff = if args.len() == 1 { repo.diff_index_to_workdir(None, Some(&mut opts)) } else {
+                let tree = repo.head().and_then(|h| h.peel_to_tree()).ok()?;
+                repo.diff_tree_to_index(Some(&tree), None, Some(&mut opts))
+            };
+            diff.and_then(|diff| {
+                let mut out = String::new();
+                diff.print(git2::DiffFormat::Patch, |_, _, line| {
+                    if out.len() <= 32000 {
+                        if matches!(line.origin(), ' ' | '+' | '-') { out.push(line.origin()); }
+                        out.push_str(&String::from_utf8_lossy(line.content()));
+                    }
+                    true
+                })?;
+                Ok(out)
+            })
+        }
+        _ => return None,
+    };
+    Some(result.map(|s| crate::web::cut(&s, 32000)).map_err(|e| e.to_string()))
+}
+
 async fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     // Settings that could make a read-only command run a program are turned off.
     let o = Command::new("git").args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false"]).args(args).current_dir(root)
@@ -82,6 +153,14 @@ mod tests {
         commit(r, &["a b.txt".into()], "first").await.unwrap();
         std::fs::write(r.join("a b.txt"), "two\n").unwrap();
         let x = diff(r, "a b.txt").await.unwrap();
+        let sb = crate::paths::Sandbox::new(r).unwrap();
+        let smart = |cmd| crate::smart::read(&sb,cmd).unwrap().unwrap();
+        assert!(smart("git status --short").contains("a b.txt"));
+        assert!(smart("git diff").contains("+two"));
+        assert_eq!(smart("git branch --show-current"), "main");
+        for cmd in ["git diff --output=x", "git status; git clean -fd", "git -c foo=x status", "git push"] {
+            assert!(crate::smart::read(&sb,cmd).is_none());
+        }
         assert_eq!((x.added, x.removed), (1, 1));
         assert!(status(r).await.files.contains(&Changed { path: "other.txt".into(), code: "??".into() }));
     }

@@ -43,7 +43,7 @@
   </form>
 {:else}
   <h3>MCP servers</h3>{#if !app.mcp.servers.length}<p class="muted">Give the agent extra tools, such as a browser, an issue tracker or a database.</p>{/if}
-  <div class="list">{#each app.mcp.servers as s (s.id)}{@const i = info(s.id)}
+  <div class="list">{#each app.mcp.servers as s (s.id)}{const i = $derived(info(s.id))}
     <div class="srv"><div class="row"><i class={['lamp', s.on && i?.state]}></i><button class="nm grow" onclick={() => (open = open === s.id ? null : s.id)} aria-expanded={open === s.id}><strong>{s.name}</strong><span class="faint">{status(s)}{#if i?.state === 'ready'}, {i.tools.length} tools{/if}{#if s.folder}, only in {base(s.folder)}{/if}</span></button>
       {#if s.on}<button class="btn" onclick={() => app.do('mcp_restart', { id: s.id })}>{i ? 'Restart' : 'Test'}</button>{/if}<button class="btn" onclick={() => toggle(s)}>{s.on ? 'Turn off' : 'Turn on'}</button><button class="btn" onclick={() => begin(s)}>Edit</button></div>
       {#if s.on && i?.error}<p class="bad">{i.error}</p>{/if}

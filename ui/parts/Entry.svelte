@@ -1,61 +1,170 @@
 <script lang="ts">
+  import {
+    CircleAlert, Check, ClipboardList, Copy, FileText, GitBranch, Pencil,
+    RotateCcw, OctagonPause, TriangleAlert, ChevronDown, ChevronUp,
+  } from '@lucide/svelte';
   import { app, img } from '../lib/app.svelte';
   import type { Entry } from '../lib/entries';
+  import type { Row } from '../lib/types';
   import Activity from './Activity.svelte';
-  import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
-  import Mark from './Mark.svelte';
+  import Pictures from './Pictures.svelte';
+  import Recording from './Recording.svelte';
+
   let { e }: { e: Entry } = $props();
   let more = $state(false);
-  const copy = (t: string) => { void navigator.clipboard.writeText(t); app.say('Copied'); };
-  const long = $derived(e.type === 'user' && (e.row.text.length > 1600 || e.row.text.split('\n').length > 18));
+  let fileIndex = $state(-1);
+  let attachments = $state.raw<Promise<Row | undefined>>();
+  let copied = $state(false);
+  let reset: ReturnType<typeof setTimeout>;
+  const long = $derived(e.type === 'user' && (e.row.text.length > 1500 || e.row.text.split('\n').length > 15));
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+      clearTimeout(reset);
+      reset = setTimeout(() => copied = false, 1500);
+    } catch { app.say('Could not copy to the clipboard.', true); }
+  }
+  function preview(id: number, index: number) {
+    if (fileIndex === index) { fileIndex = -1; return; }
+    fileIndex = index;
+    attachments ??= app.do<Row>('item', { id });
+  }
 </script>
+
+{#snippet copyButton(text: string)}
+  <button class="quiet" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy message'} onclick={() => copy(text)}>
+    {#if copied}<Check size={15} />{:else}<Copy size={15} />{/if}
+  </button>
+{/snippet}
+{#snippet branchButton(id: number)}
+  <button class="quiet" title="Branch into a new chat" aria-label="Branch into a new chat" onclick={() => app.branch(id)}>
+    <GitBranch size={15} />
+  </button>
+{/snippet}
+
 {#if e.type === 'user'}
-  <div class="user">
+  {const row = $derived(e.row)}
+  <article class="user" aria-label="Your message">
     <div class="bubble">
-      {#if e.row.images.length}<div class="pics">{#each e.row.images as i}<button onclick={() => (app.panel = { kind: 'image', id: i })} aria-label="View image"><img src={img(i)} alt="Attached" loading="lazy" /></button>{/each}</div>{/if}
-      {#if e.row.files.length}<div class="files">{#each e.row.files as f}<span class="chip"><Icon name="doc" size={14} /><span class="clip">{f.name}</span></span>{/each}</div>{/if}
-      {#if e.row.text}<div class="txt" class:cut={long && !more}>{e.row.text}</div>{/if}
-      {#if long}<button class="quiet" onclick={() => (more = !more)}>{more ? 'Show less' : 'Show more'}</button>{/if}
-      {#if e.row.plan}<div class="faint tag">Plan mode</div>{/if}
+      {#each row.videos ?? [] as clip (clip.id)}<Recording {clip}/>{/each}
+      {#if row.images.length}
+        <div class="pics">
+          {#each row.images as i}
+            <button onclick={() => app.panel = { kind: 'image', id: i }} aria-label="View attached image">
+              <img src={img(i)} alt="Attached" loading="lazy" />
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if row.files.length}
+        <div class="files">
+          {#each row.files as f, i}
+            <button class="chip" aria-expanded={fileIndex === i} title={f.name} onclick={() => preview(row.id, i)}>
+              <FileText size={14} /><span class="clip">{f.name}</span>
+            </button>
+          {/each}
+        </div>
+        {#if fileIndex >= 0 && attachments}
+          {#await attachments}
+            <span class="muted" role="status">Loading attachment…</span>
+          {:then full}
+            {#if full?.kind === 'user' && full.files[fileIndex]?.text != null}
+              <pre class="mono">{full.files[fileIndex].text}</pre>
+            {:else}
+              <span class="muted">Attachment unavailable</span>
+            {/if}
+          {/await}
+        {/if}
+      {/if}
+      {#if row.text}<div class={['txt', { cut: long && !more }]} dir="auto">{row.text}</div>{/if}
+      {#if long}
+        <button class="quiet more" aria-expanded={more} onclick={() => more = !more}>
+          {#if more}Show less <ChevronUp size={14} />{:else}Show more <ChevronDown size={14} />{/if}
+        </button>
+      {/if}
+      {#if row.plan}<div class="plan-tag"><ClipboardList size={13} />Plan</div>{/if}
     </div>
-    <div class="tools">
-      <button class="quiet" onclick={() => copy(e.row.text)}>Copy</button>
-      {#if !app.running}<button class="quiet" onclick={() => app.edit(e.row)}>Edit</button>{/if}
-      <button class="quiet" onclick={() => app.branch(e.row.id)}>Branch</button>
+    <div class="actions">
+      {#if row.text}{@render copyButton(row.text)}{/if}
+      {#if !app.running}<button class="quiet" title="Edit message" aria-label="Edit message" onclick={() => app.edit(row)}><Pencil size={14} /></button>{/if}
+      {@render branchButton(row.id)}
     </div>
-  </div>
+  </article>
 {:else if e.type === 'text'}
-  <div class="answer">
-    <Markdown text={e.row.text} />
-    {#if e.last && e.row.plan && !app.running}<div class="row plan"><button class="btn primary" onclick={() => app.send({ text: 'Plan approved. Carry it out.', images: [], files: [], plan: false })}>Approve plan</button><span class="faint">or reply below to change it</span></div>{/if}
-    <div class="tools" class:keep={e.last}>
-      <button class="quiet" onclick={() => copy(e.row.text)}>Copy</button>
-      {#if e.last && !app.running}<button class="quiet" onclick={() => app.retry()}>Retry</button>{/if}
-      <button class="quiet" onclick={() => app.branch(e.row.id)}>Branch</button>
+  {const answer = $derived(e)}
+  <article class="answer" aria-label="Assistant reply">
+    {#if answer.text}<Markdown text={answer.text} />{/if}
+    <Pictures text={answer.text} paths={answer.paths} images={answer.images}/>
+    {#if answer.last && answer.plan && !app.running && app.draft.editing === null}
+      <div class="row plan">
+        <button class="btn primary" onclick={() => app.send({ text: 'Plan approved. Carry it out.', images: [], files: [], plan: false })}>
+          <Check size={15} /> Approve plan
+        </button>
+        <span class="muted">or reply with changes</span>
+      </div>
+    {/if}
+    <div class="actions">
+      {#if answer.text}{@render copyButton(answer.text)}{/if}
+      {#if answer.last && !app.running}
+        <button class="quiet" title="Retry" aria-label="Retry" onclick={() => app.retry()}><RotateCcw size={15} /></button>
+      {/if}
+      {@render branchButton(answer.id)}
     </div>
-  </div>
-{:else if e.type === 'activity'}<Activity bits={e.bits} title={e.title} failed={e.failed} />
-{:else if e.type === 'changes'}
-  <div class="changes" class:undone={e.undone}>
-    <div class="row"><span class="mk"><Mark size={15} /></span><strong class="grow">{e.undone ? 'Changes undone' : `Changed ${e.files.length} ${e.files.length === 1 ? 'file' : 'files'}`}</strong>
-      {#if !e.undone}<button class="quiet" title="Puts files back as they were. Does not undo effects of commands or MCP tools." onclick={() => app.undo(e.task)}>Undo task</button>{/if}</div>
-    {#each e.files as f}<button class="file" onclick={() => app.openFile(f.path)} title="Open in editor"><span class="clip mono">{f.path}</span><span class="num mono"><span class="good">+{f.added}</span> <span class="bad">−{f.removed}</span></span></button>{/each}
-  </div>
+  </article>
+{:else if e.type === 'gallery'}
+  <Pictures text="" paths={e.paths} images={e.images}/>
+{:else if e.type === 'activity'}
+  {#key e.active}<Activity work={e} />{/key}
 {:else if e.type === 'notice'}
-  <div class="notice {e.row.level}"><span class="grow">{e.row.text}</span>{#if e.row.level === 'error' && !app.running}<button class="btn" onclick={() => app.retry()}>Try again</button>{/if}</div>
-{:else}<details class="sum"><summary>Earlier messages were summarised</summary><Markdown text={e.row.text} /></details>{/if}
+  <div class="notice {e.row.level}" role="status">
+    {#if e.row.level === 'error'}<CircleAlert size={16} />
+    {:else if e.row.level === 'warn'}<TriangleAlert size={16} />
+    {:else if e.row.level === 'stopped'}<OctagonPause size={15} />{/if}
+    <span class="grow">{e.row.text}</span>
+    {#if e.last && !app.running && ['warn', 'error', 'stopped'].includes(e.row.level)}
+      <button class="btn" onclick={() => app.retry()}>Try again</button>
+    {/if}
+  </div>
+{/if}
+
 <style>
-  .user { position: relative; display: flex; flex-direction: column; align-items: flex-end; padding: var(--s5) 0 var(--s4); } .user .tools { position: absolute; top: -2px; right: 0; height: 26px; } .bubble .chip, .bubble .tag, .bubble .quiet { color: var(--ink); border-color: var(--thread); } .bubble .quiet:hover { background: var(--accent-hover); }
-  .bubble { max-width: 86%; padding: 10px 15px; border-radius: 16px 16px 5px 16px; background: var(--accent); color: var(--ink); font-weight: 500; font-size: var(--t-body); line-height: 1.6; }
-  .txt { white-space: pre-wrap; overflow-wrap: anywhere; } .cut { max-height: 210px; overflow: hidden; mask-image: linear-gradient(#000 75%, #0000); }
-  .pics { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s2); } .pics button { padding: 0; border: 0; border-radius: var(--r2); background: none; cursor: zoom-in; } .pics img { display: block; height: 128px; max-width: 280px; object-fit: cover; border-radius: var(--r2); border: 1px solid var(--line); }
-  .files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s2); } .chip { display: flex; align-items: center; gap: 6px; max-width: 260px; height: 26px; padding: 0 var(--s2); border: 1px solid var(--line-strong); border-radius: var(--r2); color: var(--muted); font-size: var(--t-small); }
-  .tag { margin-top: 2px; font-size: var(--t-small); }
-  .tools { display: flex; height: 28px; margin-left: -8px; opacity: 0; transition: opacity var(--fast); } .user:hover .tools, .answer:hover .tools, .tools:focus-within, .keep { opacity: 1; } .tools .quiet { color: var(--faint); font-size: var(--t-small); } .tools .quiet:hover { color: var(--text); }
-  .answer { padding: var(--s2) 0 0; } .plan { margin-top: var(--s4); }
-  .changes { margin: var(--s2) 0 var(--s4); padding: 10px 8px 8px 10px; border-radius: var(--r3); background: var(--surface); } .changes strong { font: 700 15.5px var(--display); } .mk { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: var(--ink); } .undone .mk { background: var(--line-strong); } .undone .file { opacity: .5; text-decoration: line-through; }
-  .file { display: flex; gap: var(--s3); justify-content: space-between; width: 100%; min-height: 26px; padding: 2px var(--s2) 2px 0; border: 0; border-radius: var(--r1); background: none; color: var(--muted); text-align: left; } .file:hover { color: var(--text); }
-  .notice { display: flex; align-items: center; gap: var(--s3); margin: var(--s2) 0; color: var(--faint); } .notice.error, .notice.warn { padding: var(--s2) var(--s3); border: 1px solid var(--line); border-left: 2px solid var(--warn); border-radius: var(--r1); color: var(--text); } .notice.error { border-left-color: var(--bad); }
-  .sum { margin: var(--s3) 0; color: var(--faint); } .sum[open] summary { margin-bottom: var(--s2); } .sum :global(.md) { font-size: var(--t-ui); color: var(--muted); }
+  .user { display: flex; flex-direction: row-reverse; gap: 8px; align-items: flex-end; padding-block: 12px; }
+  .bubble {
+    display: flex; flex-direction: column; gap: 7px; width: fit-content; min-width: 0; max-width: 83%;
+    padding: 8px 15px; border-radius: 14px;
+    background: rgb(123 148 179 / .195); backdrop-filter: blur(7px);
+    border: 1px solid rgb(180 210 244 / .23); box-shadow: inset 0 1px 0 rgb(255 255 255 / .025);
+    font-size: var(--t-body); font-weight: 400; line-height: 1.55; color: var(--text);
+  }
+  .txt { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .cut { max-height: 210px; overflow: hidden; mask-image: linear-gradient(#000 75%, #0000); }
+  .more { align-self: flex-start; margin-left: -6px; font-size: var(--t-ui); }
+  .pics, .files { display: flex; flex-wrap: wrap; gap: 7px; }
+  .pics button { max-width: 100%; padding: 0; border: 0; border-radius: 9px; background: none; cursor: zoom-in; }
+  .pics img { display: block; height: auto; width: auto; max-width: min(250px, 100%); max-height: 150px; border-radius: 9px; }
+  .chip {
+    display: inline-flex; gap: 6px; align-items: center; padding: 4px 8px; max-width: min(300px, 100%);
+    border: 1px solid var(--line); border-radius: 8px; background: #080f1626; cursor: pointer; font-size: var(--t-ui);
+  }
+  .chip :global(svg) { flex-shrink: 0; }
+  .chip:hover, .chip[aria-expanded='true'] { background: #080f1645; border-color: var(--line-strong); }
+  .bubble pre { overflow: auto; margin: 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; border-radius: 9px; background: #080f164d; }
+  .plan-tag { display: flex; gap: 5px; align-items: center; font-size: var(--t-small); color: var(--muted); }
+  .actions { display: flex; gap: 1px; align-items: center; height: 28px; opacity: 0; transition: opacity var(--slow) var(--ease); }
+  .user .actions { flex-shrink: 0; margin-bottom: 6px; }
+  .answer .actions { margin: 4px 0 -12px -6px; }
+  article:hover .actions, .actions:focus-within { opacity: 1; }
+  .actions .quiet { padding: 0; justify-content: center; color: var(--faint); width: 27px; height: 27px; border-radius: 7px; cursor: pointer; }
+  .actions .quiet:hover { color: var(--text); background: var(--hover); }
+  .actions :global(svg) { stroke-width: 1.7; }
+  .answer { padding-top: 4px; }
+  .plan { gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+  .notice { display: flex; align-items: center; gap: 9px; padding: 8px 0; color: var(--muted); overflow-wrap: anywhere; }
+  .notice.error :global(svg) { color: var(--bad); }
+  .notice.warn :global(svg) { color: var(--warn); }
+  .notice.error, .notice.warn { color: var(--text); }
+  @media (hover: none) { .actions { opacity: 1; } }
 </style>

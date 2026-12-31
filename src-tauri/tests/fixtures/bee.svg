@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="730" viewBox="-500 -350 1000 730">
+  <defs>
+    <linearGradient id="card" x2="0.6" y2="1">
+      <stop stop-color="#fff5c9"/><stop offset="1" stop-color="#f2bc64"/>
+    </linearGradient>
+    <linearGradient id="wing" x2=".8" y2="1">
+      <stop stop-color="#fffef2"/><stop offset="1" stop-color="#fff7cd"/>
+    </linearGradient>
+    <g id="w">
+      <path d="M28 0C173 -280 333 -215 312 -104C292 -3 187 42 39 40Z" fill="url(#wing)"/>
+      <path d="M44 50C340 -6 241 212 158 151C109 117 80 75 44 50Z" fill="#fffae8"/>
+    </g>
+    <clipPath id="body"><path d="M0 -89C-132 -91 -131 100 0 202C131 100 132 -91 0 -89Z"/></clipPath>
+  </defs>
+  <rect x="-500" y="-350" width="1000" height="730" fill="url(#card)"/>
+  <circle cy="3" r="290" fill="#fffdf3" fill-opacity=".29"/>
+  <g stroke="#33241d" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g transform="translate(0 10) rotate(-12)">
+      <use href="#w"/><use href="#w" transform="scale(-1 1)"/>
+      <path d="M-89 -192Q-51 -197 -29 -145M89 -192Q51 -197 29 -145"/>
+      <circle cx="-91" cy="-192" r="8" fill="#33241d"/><circle cx="91" cy="-192" r="8" fill="#33241d"/>
+      <path d="M0 -89C-132 -91 -131 100 0 202C131 100 132 -91 0 -89Z" fill="#fcb633"/>
+      <g clip-path="url(#body)" stroke-width="41">
+        <path d="M-130 -29Q0 21 130 -29M-124 51Q0 104 124 51M-93 124Q0 180 93 124"/>
+      </g>
+      <ellipse cy="-99" rx="70" ry="64" fill="#33241d"/>
+      <path stroke="#fff9dc" stroke-width="12" d="M-35 -115L-28 -123"/>
+    </g>
+    <g stroke-width="9">
+      <path d="M315 -250v50m-25 -25h50m-644 376v58m-29 -29h58"/>
+      <circle cx="348" cy="146" r="4"/><circle cx="-302" cy="-175" r="4"/>
+    </g>
+  </g>
+</svg>

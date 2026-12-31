@@ -4,13 +4,19 @@ use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
 use std::path::{Path, PathBuf};
+use std::os::windows::fs::MetadataExt;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 const READ_LINES: usize = 1500;
 const READ_CHARS: usize = 60_000;
 
 fn walk(dir: &Path) -> WalkBuilder {
     let mut w = WalkBuilder::new(dir);
-    w.hidden(false).follow_links(false).require_git(false).filter_entry(|e| e.file_name() != ".git");
+    // Windows junctions can reach outside a granted folder even without
+    // following symlinks. Skip reparse points before descending or reading.
+    w.hidden(false).follow_links(false).require_git(false).filter_entry(|e| {
+        e.file_name() != ".git" && e.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0)
+    });
     w
 }
 

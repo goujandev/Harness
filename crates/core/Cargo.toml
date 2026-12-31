@@ -12,20 +12,21 @@ serde_json = "1"
 futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 base64 = "0.22"
+resvg = { version = "0.51", default-features = false, features = ["system-fonts"] }
 ignore = "0.4"
 globset = "0.4"
+git2 = { version = "0.22", default-features = false }
 regex = "1"
 http = "1"
 process-wrap = { version = "11", features = ["tokio1"] }
 rmcp = { version = "3.17", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-native-tls", "which-command"] }
 similar = "3"
 rusqlite = { version = "0.44", features = ["bundled"] }
+tempfile = "3"
+same-file = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
-  "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_JobObjects",
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_JobObjects", "Win32_Storage_FileSystem",
   "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp",
 ] }
-
-[dev-dependencies]
-tempfile = "3"

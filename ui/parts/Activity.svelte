@@ -1,63 +1,106 @@
 <script lang="ts">
-  import { app, img, money, secs } from '../lib/app.svelte';
-  import type { Bit } from '../lib/entries';
-  import type { Diff as D } from '../lib/types';
-  import Diff from './Diff.svelte';
-  import Icon from './Icon.svelte';
-  let { bits, title, failed }: { bits: Bit[]; title: string; failed: number } = $props();
+  import { ChevronDown, ChevronRight, RotateCcw, Check } from '@lucide/svelte';
+  import { app, money } from '../lib/app.svelte';
+  import { groupNames, type Work } from '../lib/entries';
+  import ToolResult from './ToolResult.svelte';
+  import Markdown from './Markdown.svelte';
+
+  let { work }: { work: Work } = $props();
   let open = $state(false);
-  let shown = $state.raw<Record<number, any>>({});
-  const KIND: Record<string, string> = { read_file: 'eye', view_image: 'eye', list_files: 'search', search_text: 'search', edit_file: 'pen', write_file: 'pen', run_command: 'term', read_process: 'term', stop_process: 'term' };
-  const kinds = $derived([...new Set(bits.flatMap((b) => (b.type === 'tool' ? [KIND[b.row.name] ?? 'gear'] : [])))].slice(0, 4));
-  const idOf = (b: Bit) => (b.type === 'tool' ? b.row.id : b.id);
-  async function toggle(id: number) {
-    if (shown[id]) { const { [id]: _, ...rest } = shown; shown = rest; return; }
-    const r = await app.do<any>('item', { id });
-    if (r) shown = { ...shown, [id]: r };
-  }
-  // A lone thought or call opens straight to its detail.
-  function head() { open = !open; if (open && bits.length === 1 && !shown[idOf(bits[0])]) void toggle(idOf(bits[0])); }
-  const input = (r: any) => r.name === 'run_command' ? r.args.command : r.name === 'investigate' ? r.args.task : r.name === 'fetch_page' ? r.args.url : r.name.startsWith('mcp__') ? JSON.stringify(r.args, null, 2) : '';
+  const recent = $derived(work.active && !open && !app.liveText ? work.items.findLast((i) => i.kind === 'update') : undefined);
+  const preview = $derived(recent?.kind === 'update' ? recent.text.trim().split(/\n\s*\n/, 1)[0] : '');
 </script>
-{#snippet detail(r: any)}
-  {#if r.kind === 'assistant'}<div class="think">{r.reasoning}</div>
-  {:else}
-    <div class="out">
-      {#if input(r)}<pre class="mono in">{input(r)}</pre>{/if}
-      {#if r.diff}<Diff diff={r.diff as D} max={200} />{:else if r.images.length}{#each r.images as i}<button class="pic" onclick={() => (app.panel = { kind: 'image', id: i })}><img src={img(i)} alt="Opened by the agent" /></button>{/each}
-      {:else}<pre class="mono">{r.text}</pre>{/if}
-      {#if r.diff && !r.ok}<pre class="mono bad">{r.text}</pre>{/if}
-    </div>
-  {/if}
-{/snippet}
+
 <div class="activity">
-  <button class="head" aria-expanded={open} onclick={head}><span class="tw" class:open><Icon name="chevron" size={12} /></span>{#each kinds as k}<span class="kind"><Icon name={k} size={14} /></span>{/each}<span class="clip">{title}</span>{#if failed}<span class="bad">{failed} failed</span>{/if}</button>
+  {#if preview && preview.length <= 220 && !preview.includes('\n')}
+    <div class="recent"><Markdown text={preview} /></div>
+  {/if}
+  <button class="toggle" aria-expanded={open} onclick={() => open = !open}>
+    <ChevronDown class="caret" size={16} />
+    <span class="num">{work.title}</span>
+  </button>
   {#if open}
-    <div class="body">
-      {#if bits.length === 1}{#if shown[idOf(bits[0])]}{@render detail(shown[idOf(bits[0])])}{/if}
-      {:else}
-        {#each bits as b (idOf(b))}
-          {const id = $derived(idOf(b))}
-          <button class="head" aria-expanded={!!shown[id]} onclick={() => toggle(id)}>
-            <span class="tw" class:open={!!shown[id]}><Icon name="chevron" size={12} /></span>
-            {#if b.type === 'thought'}<span>Thought for {secs(b.ms)}</span>
-            {:else}<span class="clip">{b.row.label}</span>{#if b.row.diff}<span class="num"><span class="good">+{b.row.diff.added}</span> <span class="bad">−{b.row.diff.removed}</span></span>{/if}
-              {#if !b.row.ok}<span class="bad clip">{b.row.text?.split('\n')[0].replace(/^Command finished with exit code (\d+)\.$/, 'Exit code $1')}</span>{:else if b.row.ms > 2000 && b.row.name !== 'run_command'}<span class="faint num">{secs(b.row.ms)}</span>{/if}{#if b.row.cost}<span class="faint num">{money(b.row.cost)}</span>{/if}{/if}
+    <div class="trail">
+      {#each work.items as item (item.id)}
+        {#if item.kind === 'update'}
+          <div class="update"><Markdown text={item.text} /></div>
+        {:else if item.kind === 'summary'}
+          <details>
+            <summary><ChevronRight class="caret" size={13} />Earlier conversation summary</summary>
+            <div class="update"><Markdown text={item.text} /></div>
+          </details>
+        {:else if item.kind === 'review'}
+          <details class="review">
+            <summary>
+              <ChevronRight class="caret" size={13} />
+              <span>AI Review</span>
+              <span class={item.decision}>{item.decision === 'approve' ? 'Approved' : item.decision === 'deny' ? 'Denied' : 'Asked you'}</span>
+              <bdi class="clip">{item.action}</bdi>
+            </summary>
+            <div class="review-body">
+              <div>{item.reason}</div>
+              <small class="faint">
+                {item.model || 'Local safety check'}{item.effort ? ' · ' + item.effort : ''} · {new Date(item.at).toLocaleTimeString()}
+                {#if item.model} · {(item.ms / 1000).toFixed(1)}s{/if}
+                {#if item.usage} · {item.usage.prompt.toLocaleString()} in · {item.usage.completion.toLocaleString()} out{/if}
+                {#if item.cost !== null} · {money(item.cost)}{/if}
+              </small>
+            </div>
+          </details>
+        {:else if item.kind === 'tools'}
+          {#if item.calls.length === 1}
+            <ToolResult tool={item.calls[0]} family={item.family} />
+          {:else}
+            <details class="group">
+              <summary>
+                <ChevronRight class="caret" size={13} />{groupNames[item.family]}
+                {#if item.calls.some(c => !c.ok)}<span class="warn">Issue</span>{/if}
+              </summary>
+              <div class="children">
+                {#each item.calls as call (call.id)}<ToolResult tool={call} family={item.family} />{/each}
+              </div>
+            </details>
+          {/if}
+        {/if}
+      {/each}
+      {#if work.undo}
+        {#if work.undo.undone}
+          <div class="undone"><Check size={14} /> File edits undone</div>
+        {:else if !app.running}
+          <button class="quiet undo" title="Restore files edited by Alloy. Effects of commands and external tools remain." onclick={() => work.undo && app.undo(work.undo.task)}>
+            <RotateCcw size={14} /> Undo task
           </button>
-          {#if shown[id]}{@render detail(shown[id])}{/if}
-        {/each}
+        {/if}
       {/if}
     </div>
   {/if}
 </div>
+
 <style>
-  .head { display: flex; align-items: center; gap: var(--s2); max-width: 100%; height: 28px; padding: 0; border: 0; border-radius: var(--r1); background: none; color: var(--faint); text-align: left; }
-  .head:hover, .head[aria-expanded='true'] { color: var(--muted); } .head > span:not(.clip) { flex: none; white-space: nowrap; }
-  .kind { display: flex; color: var(--accent); opacity: .8; } .head > .kind + .kind { margin-left: -2px; }
-  .tw { display: flex; transition: transform var(--fast); } .tw.open { transform: rotate(90deg); }
-  .body { padding-left: 20px; }
-  .out { margin: 2px 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface); overflow: hidden; }
-  pre { max-height: 320px; margin: 0; padding: var(--s2) var(--s3); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); } pre.in { max-height: 140px; border-bottom: 1px solid var(--line); color: var(--text); } pre.bad { color: var(--bad); }
-  .pic { padding: var(--s2); border: 0; background: none; cursor: zoom-in; } .pic img { display: block; max-height: 180px; max-width: 100%; border-radius: var(--r1); }
-  :global(.think) { max-height: 280px; margin: 4px 0 var(--s2); padding: var(--s3); overflow: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface); color: var(--muted); font-size: var(--t-ui); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .activity { padding-block: 0 6px; font-size: var(--t-ui); }
+  .recent { margin-block: 1px 8px; }
+  .toggle, summary {
+    display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; padding: 3px 0;
+    min-height: 28px; border: 0; border-radius: 6px; list-style: none; text-align: left;
+    background: none; color: var(--muted); font-weight: 400; cursor: pointer;
+    transition: color var(--slow) var(--ease);
+  }
+  .toggle:hover, .toggle[aria-expanded='true'], summary:hover, details[open] > summary { color: var(--text); }
+  .activity :global(.caret) { color: var(--faint); transition: transform var(--slow) var(--ease); flex: none; }
+  .toggle[aria-expanded='true'] :global(.caret) { transform: rotate(180deg); }
+  details[open] > summary :global(.caret) { transform: rotate(90deg); }
+  .trail { margin: 4px 0 7px 3px; border-left: 1px solid var(--line-strong); padding-left: 14px; color: var(--muted); }
+  summary { gap: 8px; }
+  .children { margin-left: 20px; }
+  .review summary span { flex-shrink: 0; }
+  .review .approve { color: var(--good); }
+  .review .deny { color: var(--bad); }
+  .review .ask { color: var(--warn); }
+  .review-body { margin: 2px 0 8px 21px; overflow-wrap: anywhere; user-select: text; line-height: 1.55; }
+  .review-body small { font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+  .update { padding: 6px 0; }
+  .update :global(.md) { font-size: var(--t-ui); color: var(--muted); }
+  .warn { color: var(--warn); font-size: var(--t-small); }
+  .undo { margin: 5px 0 0 -7px; color: var(--text); }
+  .undone { display: flex; align-items: center; gap: 7px; padding: 6px 0; color: var(--faint); }
 </style>
